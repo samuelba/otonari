@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Otonari</title>
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5b76f5"/>
+      <stop offset="1" stop-color="#2f42a8"/>
+    </linearGradient>
+    <linearGradient id="lit" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffdca6"/>
+      <stop offset="1" stop-color="#ffb45e"/>
+    </linearGradient>
+    <clipPath id="left"><path d="M34 32h26v64H34a10 10 0 0 1-10-10V42a10 10 0 0 1 10-10z"/></clipPath>
+    <clipPath id="right"><path d="M68 32h26a10 10 0 0 1 10 10v44a10 10 0 0 1-10 10H68z"/></clipPath>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#night)"/>
+  <path d="M34 32h26v64H34a10 10 0 0 1-10-10V42a10 10 0 0 1 10-10z" fill="url(#lit)"/>
+  <path d="M68 32h26a10 10 0 0 1 10 10v44a10 10 0 0 1-10 10H68z" fill="#1b2559"/>
+  <g fill="none" stroke-width="7" stroke-linecap="round">
+    <path clip-path="url(#left)" stroke="#2f42a8" d="M14 64c8.300-20 16.700-20 25 0s16.700 20 25 0 16.700-20 25 0 16.700 20 25 0"/>
+    <path clip-path="url(#right)" stroke="#ffc27a" d="M14 64c8.300-20 16.700-20 25 0s16.700 20 25 0 16.700-20 25 0 16.700 20 25 0"/>
+  </g>
+</svg>

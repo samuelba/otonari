@@ -1,0 +1,228 @@
+//! Playback events: what plays, and how.
+
+use otonari_core::{Item, MediaUri, Repeat, Status};
+
+use crate::ParseError;
+use crate::xml::{last_change, parse, text, val};
+
+/// What changed. Sonos leaves out what did not.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TransportChange {
+    pub status: Option<Status>,
+    pub mode: Option<Mode>,
+    /// `Some(None)` when the queue ran empty.
+    pub item: Option<Option<Item>>,
+    /// The `sn` of the Spotify account that plays.
+    pub account_serial: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Mode {
+    pub shuffle: bool,
+    pub repeat: Repeat,
+}
+
+impl Mode {
+    pub fn parse(text: &str) -> Option<Self> {
+        let (shuffle, repeat) = match text {
+            "NORMAL" => (false, Repeat::Off),
+            "REPEAT_ALL" => (false, Repeat::All),
+            "REPEAT_ONE" => (false, Repeat::One),
+            "SHUFFLE_NOREPEAT" => (true, Repeat::Off),
+            "SHUFFLE" => (true, Repeat::All),
+            "SHUFFLE_REPEAT_ONE" => (true, Repeat::One),
+            _ => return None,
+        };
+        Some(Self { shuffle, repeat })
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match (self.shuffle, self.repeat) {
+            (false, Repeat::Off) => "NORMAL",
+            (false, Repeat::All) => "REPEAT_ALL",
+            (false, Repeat::One) => "REPEAT_ONE",
+            (true, Repeat::Off) => "SHUFFLE_NOREPEAT",
+            (true, Repeat::All) => "SHUFFLE",
+            (true, Repeat::One) => "SHUFFLE_REPEAT_ONE",
+        }
+    }
+}
+
+pub fn parse_event(event: &str) -> Result<TransportChange, ParseError> {
+    let inner = last_change(event)?;
+    let document = parse(&inner)?;
+    let root = document.root();
+    let track_uri = val(root, "CurrentTrackURI");
+    let item = match val(root, "CurrentTrackMetaData") {
+        None => None,
+        Some("" | "NOT_IMPLEMENTED") => Some(None),
+        Some(didl) => Some(Some(parse_item(didl, track_uri)?)),
+    };
+    Ok(TransportChange {
+        status: val(root, "TransportState").and_then(parse_status),
+        mode: val(root, "CurrentPlayMode").and_then(Mode::parse),
+        item,
+        account_serial: track_uri.and_then(account_serial),
+    })
+}
+
+pub fn parse_status(text: &str) -> Option<Status> {
+    match text {
+        "PLAYING" => Some(Status::Playing),
+        "PAUSED_PLAYBACK" => Some(Status::Paused),
+        "TRANSITIONING" => Some(Status::Loading),
+        "STOPPED" | "NO_MEDIA_PRESENT" => Some(Status::Stopped),
+        _ => None,
+    }
+}
+
+/// Reads a track's DIDL-Lite. `art_url` may be a path on the speaker.
+pub fn parse_item(didl: &str, track_uri: Option<&str>) -> Result<Item, ParseError> {
+    let document = parse(didl)?;
+    let root = document.root();
+    let field = |name| text(root, name).unwrap_or_default();
+    Ok(Item {
+        uri: track_uri.and_then(spotify_uri),
+        title: field("title"),
+        artist: field("creator"),
+        album: field("album"),
+        art_url: text(root, "albumArtURI"),
+        duration_ms: crate::xml::find(root, "res")
+            .and_then(|node| node.attribute("duration"))
+            .and_then(parse_duration),
+    })
+}
+
+/// The `sn` in a queued URI: which account it plays from.
+pub fn account_serial(uri: &str) -> Option<u32> {
+    let (_, query) = uri.split_once('?')?;
+    query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("sn="))?
+        .parse()
+        .ok()
+}
+
+/// `h:mm:ss` in milliseconds.
+pub fn parse_duration(text: &str) -> Option<u64> {
+    let mut parts = text.split(':').map(|part| part.parse::<u64>().ok());
+    let (hours, minutes, seconds) = (parts.next()??, parts.next()??, parts.next()??);
+    if parts.next().is_some() || minutes > 59 || seconds > 59 {
+        return None;
+    }
+    hours
+        .checked_mul(3600)?
+        .checked_add(minutes * 60 + seconds)?
+        .checked_mul(1000)
+}
+
+fn spotify_uri(uri: &str) -> Option<MediaUri> {
+    uri.strip_prefix("x-sonos-spotify:")?
+        .split('?')
+        .next()?
+        .replace("%3a", ":")
+        .replace("%3A", ":")
+        .parse()
+        .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::xml::escape;
+    use crate::xml::tests::event;
+
+    const URI: &str =
+        "x-sonos-spotify:spotify%3atrack%3a4uLU6hMCjMI75M1A2tKUQC?sid=9&flags=8232&sn=7";
+
+    fn didl() -> String {
+        format!(
+            r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/"
+                xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"
+                xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="-1">
+                <res duration="0:02:51">{}</res><upnp:albumArtURI>/getaa?s=1</upnp:albumArtURI>
+                <dc:title>Rock &amp; Roll</dc:title><dc:creator>Someone</dc:creator>
+                <upnp:album>Songs</upnp:album></item></DIDL-Lite>"#,
+            escape(URI)
+        )
+    }
+
+    fn change(fields: &str) -> TransportChange {
+        parse_event(&event(
+            "LastChange",
+            &format!(r#"<Event><InstanceID val="0">{fields}</InstanceID></Event>"#),
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn reads_a_track() {
+        let change = change(&format!(
+            r#"<TransportState val="PLAYING"/><CurrentPlayMode val="SHUFFLE"/>
+               <CurrentTrackURI val="{}"/><CurrentTrackMetaData val="{}"/>"#,
+            escape(URI),
+            escape(&didl()),
+        ));
+        assert_eq!(change.status, Some(Status::Playing));
+        assert_eq!(
+            change.mode,
+            Some(Mode {
+                shuffle: true,
+                repeat: Repeat::All
+            })
+        );
+        assert_eq!(change.account_serial, Some(7));
+        let item = change.item.unwrap().unwrap();
+        assert_eq!(item.title, "Rock & Roll");
+        assert_eq!(item.artist, "Someone");
+        assert_eq!(item.duration_ms, Some(171_000));
+        assert_eq!(
+            item.uri.unwrap().to_string(),
+            "spotify:track:4uLU6hMCjMI75M1A2tKUQC"
+        );
+    }
+
+    #[test]
+    fn a_pause_changes_nothing_else() {
+        let change = change(r#"<TransportState val="PAUSED_PLAYBACK"/>"#);
+        assert_eq!(
+            change,
+            TransportChange {
+                status: Some(Status::Paused),
+                ..TransportChange::default()
+            }
+        );
+    }
+
+    #[test]
+    fn an_empty_queue_clears_the_track() {
+        let change = change(r#"<CurrentTrackURI val=""/><CurrentTrackMetaData val=""/>"#);
+        assert_eq!(change.item, Some(None));
+    }
+
+    #[test]
+    fn modes_round_trip() {
+        for shuffle in [false, true] {
+            for repeat in [Repeat::Off, Repeat::All, Repeat::One] {
+                let mode = Mode { shuffle, repeat };
+                assert_eq!(Mode::parse(mode.as_str()), Some(mode));
+            }
+        }
+        assert_eq!(Mode::parse("BACKWARDS"), None);
+    }
+
+    #[test]
+    fn durations() {
+        assert_eq!(parse_duration("1:00:01"), Some(3_601_000));
+        for text in ["", "NOT_IMPLEMENTED", "1:2", "0:60:00", "0:00:00:00"] {
+            assert_eq!(parse_duration(text), None, "{text}");
+        }
+        assert_eq!(parse_duration("18446744073709551615:00:00"), None);
+    }
+
+    #[test]
+    fn other_sources_have_no_spotify_uri() {
+        assert_eq!(spotify_uri("x-rincon-stream:RINCON_A"), None);
+        assert_eq!(account_serial("x-rincon-stream:RINCON_A"), None);
+    }
+}

@@ -1,0 +1,101 @@
+//! What an output is playing.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{MediaUri, ProfileId};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    #[default]
+    Stopped,
+    Loading,
+    Playing,
+    Paused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Repeat {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Item {
+    /// `None` for what Spotify does not know, such as a radio station.
+    pub uri: Option<MediaUri>,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub art_url: Option<String>,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Playback {
+    pub status: Status,
+    pub item: Option<Item>,
+    /// Whose account plays. `None` when it was started outside Otonari.
+    pub profile: Option<ProfileId>,
+    /// The position at `measured_at_ms`.
+    pub position_ms: u64,
+    /// Unix time in milliseconds, on the engine's clock.
+    pub measured_at_ms: u64,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+}
+
+impl Playback {
+    /// The position at `now_ms`, so that a progress bar moves without asking the speaker. `now_ms`
+    /// is on the engine's clock: a client on another machine corrects its own with the time in
+    /// [`Event::Snapshot`](crate::Event::Snapshot).
+    pub fn position_at(&self, now_ms: u64) -> u64 {
+        let elapsed = if self.status == Status::Playing {
+            now_ms.saturating_sub(self.measured_at_ms)
+        } else {
+            0
+        };
+        let position = self.position_ms.saturating_add(elapsed);
+        match self.item.as_ref().and_then(|item| item.duration_ms) {
+            Some(duration) => position.min(duration),
+            None => position,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn playback(status: Status) -> Playback {
+        Playback {
+            status,
+            item: Some(Item {
+                uri: None,
+                title: "Song".into(),
+                artist: "Artist".into(),
+                album: "Album".into(),
+                art_url: None,
+                duration_ms: Some(10_000),
+            }),
+            position_ms: 1_000,
+            measured_at_ms: 50_000,
+            ..Playback::default()
+        }
+    }
+
+    #[test]
+    fn only_playing_moves_on() {
+        assert_eq!(playback(Status::Playing).position_at(52_000), 3_000);
+        assert_eq!(playback(Status::Paused).position_at(52_000), 1_000);
+    }
+
+    #[test]
+    fn stays_within_the_track() {
+        assert_eq!(playback(Status::Playing).position_at(900_000), 10_000);
+        assert_eq!(playback(Status::Playing).position_at(0), 1_000);
+    }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "otonari-sonos"
+description = "Controls Sonos speakers over the local network"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+otonari-core.workspace = true
+roxmltree = "0.21"
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

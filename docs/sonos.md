@@ -1,0 +1,30 @@
+# Spotify accounts on Sonos
+
+Sonos can have several Spotify accounts linked, and its local UPnP API can play from any of them.
+This is not documented by Sonos. The notes below come from tests on S2 speakers with firmware
+86.12 in December 2026.
+
+## The token chooses the account
+
+`AddURIToQueue` takes a URI and DIDL-Lite metadata. Both seem to name an account:
+
+- the URI ends in `sn=<serial>`
+- the metadata has `SA_RINCON2311_X_#Svc2311-<token>-Token`
+
+When a token is present, it decides, and Sonos rewrites `sn` to match:
+
+| Sent | Stored in the queue |
+|---|---|
+| token of account A, any `sn` or none | `sn` of account A |
+| token `0`, any `sn` or none | `sn` of the default account |
+| unknown token | `sn` of the **default account**, without an error |
+| no token, `sn` of a linked account | the same `sn` |
+
+So a wrong token does not fail. It plays from somebody else's account. Otonari reads the `sn` back
+after queueing and stops if it is not the expected one.
+
+## Finding the accounts
+
+`/status/accounts` lists nothing on this firmware. Sonos favorites (`FV:2`) carry the token of the
+account that saved them, so Otonari collects tokens there and asks whose each one is. The `sn` in a
+favorite can be out of date. The one Sonos stores after queueing is right.
