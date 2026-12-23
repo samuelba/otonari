@@ -1,0 +1,215 @@
+//! What Spotify knows: lists, searches, the queue and what is saved.
+
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use otonari_core::api::{Ask, Save};
+use otonari_core::client::Shelf;
+use otonari_core::{Answer, MediaKind, MediaUri, OutputId, ProfileId, Query, Queue};
+
+use super::App;
+use crate::api;
+
+const TYPING: std::time::Duration = std::time::Duration::from_millis(300);
+
+impl App {
+    pub(super) async fn ask(self, profile: ProfileId, query: Query) -> Result<Answer, String> {
+        self.noted(api::post("/api/ask", &Ask { profile, query }).await)
+    }
+
+    /// Loads `shelf` unless it was just loaded. In an effect, again after each login.
+    pub fn open(self, shelf: Shelf) {
+        self.source.track();
+        let Some(viewer) = self.viewer.get() else {
+            return;
+        };
+        let now = self.now_ms();
+        let is_missing = self
+            .shelves
+            .try_update(|shelves| shelves.open(&viewer, &shelf, now));
+        if is_missing == Some(true) {
+            self.load(viewer, shelf, 0);
+        }
+    }
+
+    pub fn more(self, shelf: Shelf) {
+        let Some(viewer) = self.viewer.get_untracked() else {
+            return;
+        };
+        let next = self
+            .shelves
+            .try_update(|shelves| shelves.more(&viewer, &shelf));
+        if let Some(offset) = next.flatten() {
+            self.load(viewer, shelf, offset);
+        }
+    }
+
+    fn load(self, viewer: ProfileId, shelf: Shelf, offset: u32) {
+        spawn_local(async move {
+            let answer = self.ask(viewer.clone(), shelf.query(offset)).await;
+            let now = self.now_ms();
+            self.shelves
+                .update(|shelves| shelves.loaded(&viewer, &shelf, offset, answer, now));
+        });
+    }
+
+    pub fn type_search(self, text: String) {
+        let is_empty = text.trim().is_empty();
+        self.search.update(|search| {
+            search.generation += 1;
+            search.text = text;
+            search.error = None;
+            search.loading = !is_empty;
+            if is_empty {
+                search.results = None;
+            }
+        });
+        let generation = self.search.with_untracked(|search| search.generation);
+        let look = move || {
+            if self.search.with_untracked(|search| search.generation) == generation {
+                self.look_up();
+            }
+        };
+        if !is_empty {
+            set_timeout(look, TYPING);
+        }
+    }
+
+    pub(super) fn look_up(self) {
+        let text = self
+            .search
+            .with_untracked(|search| search.text.trim().to_owned());
+        let viewer = self.viewer.get_untracked().filter(|_| !text.is_empty());
+        let Some(viewer) = viewer else {
+            return self.search.update(|search| search.loading = false);
+        };
+        self.search.update(|search| {
+            search.generation += 1;
+            search.loading = true;
+            search.error = None;
+        });
+        let generation = self.search.with_untracked(|search| search.generation);
+        spawn_local(async move {
+            let query = Query::Search { text, offset: 0 };
+            let answer = self.ask(viewer, query).await;
+            self.search.update(|search| {
+                if search.generation != generation {
+                    return;
+                }
+                search.loading = false;
+                match answer {
+                    Ok(Answer::Found(results)) => search.results = Some(results),
+                    Ok(_) => {}
+                    Err(error) => search.error = Some(error),
+                }
+            });
+        });
+    }
+
+    /// What plays in the player's room.
+    pub fn playing(self) -> Option<MediaUri> {
+        self.item.with(|item| item.as_ref()?.uri.clone())
+    }
+
+    /// Loads the queue of the player's room again whenever it changes. For views that show it.
+    pub fn follow_queue(self) {
+        let room = Memo::new(move |_| {
+            self.leader
+                .with(|room| room.as_ref().map(|room| room.id.clone()))
+        });
+        let playing = Memo::new(move |_| self.playing());
+        Effect::new(move |_| {
+            self.queue_changes.track();
+            playing.track();
+            self.load_queue(room.get());
+        });
+    }
+
+    fn load_queue(self, room: Option<OutputId>) {
+        let Some(output @ (OutputId::Sonos(_) | OutputId::Local)) = room else {
+            return;
+        };
+        self.queue_asked.update_value(|asked| *asked += 1);
+        let asked = self.queue_asked.get_value();
+        spawn_local(async move {
+            let path = format!("/api/queue?output={}", api::encode(&output.to_string()));
+            let queue = self.noted(api::get::<Queue>(&path).await);
+            let is_shown = self.queue_asked.get_value() == asked
+                && self
+                    .leader
+                    .with_untracked(|room| room.as_ref().is_some_and(|room| room.id == output));
+            let has_one = self
+                .queue
+                .with_untracked(|shown| matches!(shown, Some((room, Ok(_))) if *room == output));
+            match queue {
+                _ if !is_shown => {}
+                Err(error) if has_one => self.say(error),
+                queue => self.queue.set(Some((output, queue))),
+            }
+        });
+    }
+
+    pub fn load_queue_again(self) {
+        self.queue_changes.update(|count| *count += 1);
+    }
+
+    /// Whether the viewer has saved what plays. `None` while that is not known.
+    pub fn heart(self) -> Option<(MediaUri, bool)> {
+        let (viewer, playing) = (self.viewer.get()?, self.playing()?);
+        self.heart.with(|heart| {
+            let (who, uri, saved) = heart.as_ref()?;
+            (*who == viewer && *uri == playing).then(|| (uri.clone(), *saved))
+        })
+    }
+
+    pub(super) fn ask_heart(self, source: Option<(ProfileId, u64)>, playing: Option<MediaUri>) {
+        self.heart.set(None);
+        let track = playing.filter(|uri| uri.kind() == MediaKind::Track);
+        let Some(((viewer, _), uri)) = source.zip(track) else {
+            return;
+        };
+        spawn_local(async move {
+            let media = vec![uri.clone()];
+            let answer = self.ask(viewer.clone(), Query::AreSaved { media }).await;
+            if let Ok(Answer::Saved(saved)) = answer
+                && let Some(saved) = saved.first()
+                && self.is_shown(&viewer, &uri)
+            {
+                self.heart.set(Some((viewer, uri, *saved)));
+            }
+        });
+    }
+
+    /// Whether the heart is still about this person and track.
+    fn is_shown(self, viewer: &ProfileId, uri: &MediaUri) -> bool {
+        let is_viewer = self
+            .viewer
+            .with_untracked(|shown| shown.as_ref() == Some(viewer));
+        is_viewer
+            && self.item.with_untracked(|item| {
+                item.as_ref().and_then(|item| item.uri.as_ref()) == Some(uri)
+            })
+    }
+
+    pub fn save(self, uri: MediaUri, saved: bool) {
+        let Some(profile) = self.viewer.get_untracked() else {
+            return;
+        };
+        self.heart.set(Some((profile.clone(), uri.clone(), saved)));
+        self.shelves
+            .update(|shelves| shelves.outdated(&profile, &Shelf::Liked));
+        spawn_local(async move {
+            let save = Save {
+                profile: profile.clone(),
+                media: vec![uri.clone()],
+                saved,
+            };
+            let done = api::tell("/api/save", &save).await;
+            if let Err(error) = self.noted(done) {
+                self.say(error);
+                if self.is_shown(&profile, &uri) {
+                    self.heart.set(Some((profile, uri, !saved)));
+                }
+            }
+        });
+    }
+}

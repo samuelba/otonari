@@ -1,0 +1,102 @@
+//! What somebody listened to and what is theirs.
+
+use leptos::prelude::*;
+use leptos_router::components::A;
+use otonari_core::client::{HOME, Shelf};
+use otonari_core::{Item, PlayMode};
+
+use super::lists::{Single, Strip};
+use super::people::{ForViewer, Listeners};
+use crate::app::use_app;
+use crate::widget::{Cover, Note, Trouble};
+
+const RECENT: usize = 8;
+const MOST_PLAYED: usize = 5;
+
+#[component]
+pub fn Home() -> impl IntoView {
+    let app = use_app();
+    let greeting = move || {
+        let viewer = app.viewer.get();
+        viewer.map(|viewer| format!("Hello, {}", app.name(&viewer)))
+    };
+    view! {
+        <ForViewer>
+            <h1>{greeting}</h1>
+            <div class="narrow"><Listeners/></div>
+            {HOME.map(|shelf| view! { <Section shelf/> })}
+        </ForViewer>
+    }
+}
+
+#[component]
+fn Section(shelf: Shelf) -> impl IntoView {
+    let app = use_app();
+    let shelf = StoredValue::new(shelf);
+    let open = move || app.open(shelf.get_value());
+    Effect::new(move |_| open());
+    let name = shelf.with_value(|shelf| match shelf {
+        Shelf::Recent => "Jump back in",
+        Shelf::Playlists => "Playlists",
+        Shelf::TopTracks => "Played the most",
+        _ => "Favourite artists",
+    });
+    let all = shelf.with_value(|shelf| *shelf == Shelf::Playlists);
+    move || {
+        let viewer = app.viewer.get();
+        let list = app.shelves.with(|shelves| {
+            shelf.with_value(|shelf| shelves.get(viewer.as_ref(), shelf).cloned())
+        })?;
+        let content = if let Some(error) = list.error {
+            view! { <Trouble text=error again=open/> }.into_any()
+        } else if !list.entries.is_empty() {
+            view! { <Strip entries=list.entries/> }.into_any()
+        } else if list.tracks.is_empty() {
+            // An empty library needs no headings.
+            list.loading
+                .then(|| view! { <Note text="Loading…"/> })?
+                .into_any()
+        } else if shelf.with_value(|shelf| *shelf == Shelf::Recent) {
+            view! { <Recent tracks=list.tracks/> }.into_any()
+        } else {
+            let tracks = list.tracks.into_iter().take(MOST_PLAYED);
+            let tracks = tracks.map(|item| view! { <Single item/> }).collect_view();
+            view! { <ol class="tracks">{tracks}</ol> }.into_any()
+        };
+        let all = all.then(|| view! { <A href="/library/playlists">"See all"</A> });
+        Some(view! {
+            <section>
+                <header><h2>{name}</h2>{all}</header>
+                {content}
+            </section>
+        })
+    }
+}
+
+/// The last tracks as wide tiles, each once.
+#[component]
+fn Recent(tracks: Vec<Item>) -> impl IntoView {
+    let app = use_app();
+    let mut seen: Vec<Item> = Vec::new();
+    for item in tracks {
+        if item.uri.is_some() && !seen.iter().any(|other| other.uri == item.uri) {
+            seen.push(item);
+        }
+    }
+    let tiles = seen.into_iter().take(RECENT).map(|item| {
+        let uri = item.uri.clone();
+        let playing = item.uri.clone();
+        let current = Memo::new(move |_| app.playing() == playing);
+        let press = move |_| app.play(uri.clone().into_iter().collect(), PlayMode::Now);
+        view! {
+            <button type="button" class="recent" class:current=current on:click=press>
+                <Cover url=item.art_url/>
+                <span class="names">
+                    <span class="title">{item.title}</span>
+                    <span class="by">{item.artist}</span>
+                </span>
+            </button>
+        }
+    });
+    view! { <div class="recents">{tiles.collect_view()}</div> }
+}

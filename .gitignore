@@ -3,4 +3,7 @@
 /DEVELOPMENT.md
 /target
 /dist
+/data
+node_modules
 /.vscode/settings.json
+.env

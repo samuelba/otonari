@@ -1,0 +1,9 @@
+*
+!Cargo.toml
+!Cargo.lock
+!clippy.toml
+!assets
+!packaging/icons
+!crates
+**/node_modules
+**/e2e

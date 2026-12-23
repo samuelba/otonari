@@ -15,7 +15,8 @@ Sonos together. Pick the music, the room, and whose Spotify account plays there.
 - Play Spotify on this computer, on Sonos rooms and on Spotify Connect devices
 - Control Sonos over your own network, with changes from the Sonos app showing up at once
 - Use a different Spotify account per room, with a volume limit where you want one
-- Run as a desktop app, and as a web app for phones and tablets on your own server
+- Run as a desktop app, and as a web app for phones and tablets on
+  [your own server](docs/server.md)
 - Let your own AI agent play music for you through MCP, if you turn that on
 
 ## Before you use it
@@ -40,6 +41,7 @@ cargo nextest run --workspace
 cargo clippy --workspace --all-targets
 ```
 
+[docs/server.md](docs/server.md) is about the server and its web app, and
 [docs/sonos.md](docs/sonos.md) explains how Otonari chooses the Spotify account on Sonos.
 
 ## License

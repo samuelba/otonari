@@ -1,0 +1,21 @@
+{
+  "name": "Otonari",
+  "short_name": "Otonari",
+  "description": "Music from Spotify, in every room.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#14161d",
+  "theme_color": "#1b1e27",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Rooms", "url": "/rooms" },
+    { "name": "Search", "url": "/search" }
+  ]
+}

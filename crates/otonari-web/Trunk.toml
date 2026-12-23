@@ -1,0 +1,10 @@
+[build]
+target = "index.html"
+dist = "../../target/web"
+cargo_profile = "web"
+locked = true
+
+[[hooks]]
+stage = "post_build"
+command = "sh"
+command_arguments = ["finish.sh"]

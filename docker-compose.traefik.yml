@@ -1,0 +1,25 @@
+# For a Traefik that already runs, with an entry point `websecure` and a certificate resolver:
+#   docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d
+services:
+  otonari:
+    environment:
+      # Traefik tells who is asking. Other containers in its network could lie about that and guess
+      # passwords without a limit, so give Otonari a network of its own with Traefik if in doubt.
+      OTONARI_TRUST_PROXY: "true"
+    ports: !override
+      - "${OTONARI_HOST_IP}:4701:4701"
+    networks:
+      - default
+      - traefik
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-traefik}
+      traefik.http.routers.otonari.rule: Host(`${OTONARI_HOST:?set OTONARI_HOST in .env}`)
+      traefik.http.routers.otonari.entrypoints: websecure
+      traefik.http.routers.otonari.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      traefik.http.services.otonari.loadbalancer.server.port: "4700"
+
+networks:
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK:-traefik}

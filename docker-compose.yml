@@ -1,0 +1,28 @@
+# Copy .env.example to .env and fill it in, then: docker compose up -d
+services:
+  otonari:
+    image: ghcr.io/samuelba/otonari:${OTONARI_VERSION:-latest}
+    build: .
+    container_name: otonari
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      OTONARI_PUBLIC_URL: ${OTONARI_PUBLIC_URL:?set OTONARI_PUBLIC_URL in .env}
+      OTONARI_PASSWORD: ${OTONARI_PASSWORD:?set OTONARI_PASSWORD in .env}
+      OTONARI_SONOS_HOST: ${OTONARI_SONOS_HOST:?set OTONARI_SONOS_HOST in .env}
+      # Speakers report what they do to this port of the computer that runs Docker.
+      OTONARI_EVENT_PORT: 4701
+      OTONARI_EVENT_ADDRESS: ${OTONARI_HOST_IP:?set OTONARI_HOST_IP in .env}:4701
+      OTONARI_TRUST_PROXY: ${OTONARI_TRUST_PROXY:-false}
+    ports:
+      - "${OTONARI_HOST_IP}:4701:4701"
+      - "127.0.0.1:4700:4700"
+    volumes:
+      - otonari_data:/data
+
+volumes:
+  otonari_data:

@@ -45,3 +45,11 @@ manual_assert_eq = "allow"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# The web app: every phone downloads it.
+[profile.web]
+inherits = "release"
+lto = "fat"
+opt-level = "z"
+panic = "abort"
+strip = false

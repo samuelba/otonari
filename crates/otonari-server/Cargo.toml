@@ -1,0 +1,39 @@
+[package]
+name = "otonari-server"
+description = "Otonari for a home server: the engine behind a password, with the web app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+argon2 = "0.6"
+axum = { workspace = true, features = ["json", "query", "ws"] }
+base64 = "0.23"
+clap = { version = "4", features = ["derive", "env"] }
+getrandom.workspace = true
+otonari-core.workspace = true
+otonari-design.workspace = true
+otonari-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "signal"] }
+tower-http = { version = "0.6", default-features = false, features = ["fs"] }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+
+[dev-dependencies]
+futures = "0.3"
+reqwest = { workspace = true, features = ["json"] }
+tempfile = "3"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,48 @@
+[package]
+name = "otonari-web"
+description = "Otonari in the browser, for phones, tablets and everything else"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false }
+gloo-net = { version = "0.8", default-features = false, features = ["http", "json", "websocket"] }
+gloo-timers = { version = "0.4", features = ["futures"] }
+js-sys = "0.3"
+leptos = { version = "0.8", features = ["csr"] }
+leptos_router = "0.8"
+otonari-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "Clipboard",
+    "Document",
+    "DomRect",
+    "HtmlDialogElement",
+    "HtmlElement",
+    "HtmlInputElement",
+    "IntersectionObserver",
+    "IntersectionObserverEntry",
+    "IntersectionObserverInit",
+    "KeyboardEvent",
+    "Location",
+    "Navigator",
+    "PointerEvent",
+    "ServiceWorkerContainer",
+    "Storage",
+    "VisibilityState",
+    "Window",
+] }
+
+[dev-dependencies]
+otonari-design.workspace = true
+
+[lints]
+workspace = true
