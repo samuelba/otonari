@@ -37,6 +37,8 @@ pub enum SubscribeError {
     Address(#[from] io::Error),
     #[error("the speaker refused the subscription ({0})")]
     Refused(StatusCode),
+    #[error("this machine has another address now")]
+    Moved,
     #[error("no random numbers: {0}")]
     Random(getrandom::Error),
 }
@@ -71,6 +73,8 @@ pub struct Subscription {
     url: String,
     id: String,
     secret: String,
+    /// Where the speaker sends the events.
+    callback: SocketAddr,
 }
 
 impl Listener {
@@ -117,16 +121,13 @@ impl Subscriber {
         service: Service,
         inbox: mpsc::Sender<Notification>,
     ) -> Result<Subscription, SubscribeError> {
-        let callback = match self.public {
-            Some(public) => public,
-            None => SocketAddr::new(address_towards(speaker.address()).await?, self.port),
-        };
+        let address = self.callback(speaker).await?;
         // Whoever knows it can send events, so it cannot be guessed. The route exists before the
         // speaker knows about it, because the first event can arrive before its answer does.
         let secret = secret().map_err(SubscribeError::Random)?;
         self.routes().insert(secret.clone(), (service, inbox));
         let url = format!("http://{}{}", speaker.address(), service.event_path());
-        let callback = format!("<http://{callback}/events/{secret}>");
+        let callback = format!("<http://{address}/events/{secret}>");
         let id = self
             .request(
                 "SUBSCRIBE",
@@ -135,7 +136,12 @@ impl Subscriber {
             )
             .await;
         match id {
-            Ok(id) => Ok(Subscription { url, id, secret }),
+            Ok(id) => Ok(Subscription {
+                url,
+                id,
+                secret,
+                callback: address,
+            }),
             Err(error) => {
                 self.routes().remove(&secret);
                 Err(error)
@@ -143,7 +149,16 @@ impl Subscriber {
         }
     }
 
-    pub async fn renew(&self, subscription: &Subscription) -> Result<(), SubscribeError> {
+    /// Fails when this machine has moved to another address: the speaker would accept the renewal
+    /// and keep calling the old one.
+    pub async fn renew(
+        &self,
+        speaker: &Speaker,
+        subscription: &Subscription,
+    ) -> Result<(), SubscribeError> {
+        if self.callback(speaker).await? != subscription.callback {
+            return Err(SubscribeError::Moved);
+        }
         self.request("SUBSCRIBE", &subscription.url, &[("SID", &subscription.id)])
             .await
             .map(drop)
@@ -155,6 +170,16 @@ impl Subscriber {
         let id = [("SID", subscription.id.as_str())];
         if let Err(error) = self.request("UNSUBSCRIBE", &subscription.url, &id).await {
             tracing::debug!(%error, "could not end a Sonos subscription");
+        }
+    }
+
+    async fn callback(&self, speaker: &Speaker) -> io::Result<SocketAddr> {
+        match self.public {
+            Some(public) => Ok(public),
+            None => Ok(SocketAddr::new(
+                address_towards(speaker.address()).await?,
+                self.port,
+            )),
         }
     }
 
@@ -225,4 +250,29 @@ fn secret() -> Result<String, getrandom::Error> {
         getrandom::u64()?,
         getrandom::u64()?
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_new_address_needs_a_new_subscription() {
+        let app = Router::new().fallback(|| async { [("SID", "uuid:1")] });
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(server, app).await.unwrap() });
+        let network = Network::new().unwrap();
+        let speaker = Speaker::new(network.clone(), address);
+        let listener = Listener::start(network, 0, None).await.unwrap();
+        let subscriber = listener.subscriber();
+        let (inbox, _events) = mpsc::channel(1);
+        let service = Service::AvTransport;
+        let subscription = subscriber.subscribe(&speaker, service, inbox).await;
+        let mut subscription = subscription.unwrap();
+        subscriber.renew(&speaker, &subscription).await.unwrap();
+        subscription.callback = "192.0.2.1:80".parse().unwrap();
+        let error = subscriber.renew(&speaker, &subscription).await;
+        assert!(matches!(error, Err(SubscribeError::Moved)));
+    }
 }

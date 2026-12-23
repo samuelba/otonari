@@ -34,6 +34,8 @@ struct Fake {
     /// How many batches are accepted before the speaker refuses.
     patience: Option<usize>,
     batches: Vec<usize>,
+    /// What the app adds right after the queue was cleared.
+    after_clearing: Option<&'static str>,
     /// How long the queue was when playback started.
     length_at_play: usize,
     /// Commands other than questions and queue changes, with their argument.
@@ -62,10 +64,10 @@ async fn answer(
     let position = |name: &str| argument(name).parse::<usize>().unwrap();
     let mut fake = fake.lock().unwrap();
     let mut answer = String::new();
-    let moment = if action == "Browse" && !fake.batches.is_empty() {
-        "Browse after adding"
-    } else {
-        action
+    let moment = match action {
+        "Browse" if !fake.batches.is_empty() => "Browse after adding",
+        "AddMultipleURIsToQueue" if !fake.batches.is_empty() => "Add after adding",
+        _ => action,
     };
     if let Some(meddler) = fake.meddler.take_if(|meddler| meddler.action == moment) {
         (meddler.change)(&mut fake.queue);
@@ -82,11 +84,15 @@ async fn answer(
     }
     match action {
         "Browse" => {
-            let row = fake.queue.get(position("StartingIndex"));
-            let row = row.map_or_else(String::new, |uri| {
-                format!("<item><res>{}</res></item>", uri.replace('&', "&amp;"))
-            });
-            let didl = format!("<DIDL-Lite>{row}</DIDL-Lite>")
+            let rows: String = fake
+                .queue
+                .iter()
+                .skip(position("StartingIndex"))
+                .take(position("RequestedCount"))
+                .map(|uri| format!("<item><res>{}</res></item>", uri.replace('&', "&amp;")))
+                .collect::<Vec<_>>()
+                .concat();
+            let didl = format!("<DIDL-Lite>{rows}</DIDL-Lite>")
                 .replace('&', "&amp;")
                 .replace('<', "&lt;");
             let total = fake.queue.len();
@@ -110,7 +116,11 @@ async fn answer(
             let serial = if known { SERIAL } else { DEFAULT_SERIAL };
             let first = position("DesiredFirstTrackNumberEnqueued");
             for (index, uri) in uris.iter().enumerate() {
-                let uri = format!("{}&sn={serial}", uri.split("&sn=").next().unwrap());
+                let uri = match uri.split_once("&sn=").unwrap() {
+                    (album, _) if album.starts_with("x-rincon-cpcontainer") => "from-an-album?a=1",
+                    (track, _) => track,
+                };
+                let uri = format!("{uri}&sn={serial}");
                 fake.queue.insert(first - 1 + index, uri);
             }
             fake.batches.push(uris.len());
@@ -131,6 +141,8 @@ async fn answer(
         }
         "RemoveAllTracksFromQueue" => {
             fake.queue.clear();
+            let late = fake.after_clearing.take().map(ToOwned::to_owned);
+            fake.queue.extend(late);
             fake.version += 1;
         }
         "Pause" => return fault(701),
@@ -278,27 +290,108 @@ async fn the_sonos_app_may_change_the_queue_meanwhile() {
     }
 }
 
-/// Between adding a track and looking at its account, the track may move. Then another track's
-/// account is no proof, and removing by position would hit the wrong one.
+/// Between adding a track and looking at its account, the track may move.
 #[tokio::test]
-async fn an_account_that_cannot_be_checked_does_not_play() {
+async fn a_track_that_moved_is_still_checked() {
     let id = "RINCON_A".parse().unwrap();
-    for (change, expected) in [
-        (remove_first as fn(&mut Vec<String>), "oa"),
-        (insert_first, "oooa"),
+    let track = media(1).as_slice()[0].clone();
+    for (change, left) in [
+        (remove_first as fn(&mut Vec<String>), "o"),
+        (insert_first, "ooo"),
     ] {
-        let (speaker, fake) = start(2, 1).await;
-        fake.lock().unwrap().meddler = Some(Meddler {
-            action: "Browse after adding",
-            change,
-        });
+        let start = async || {
+            let (speaker, fake) = start(2, 1).await;
+            let action = "Browse after adding";
+            fake.lock().unwrap().meddler = Some(Meddler { action, change });
+            (speaker, fake)
+        };
+        let (speaker, fake) = start().await;
         let error = speaker
             .play(&id, &media(1), &account("deadbeef"), PlayMode::Now)
             .await
             .unwrap_err();
-        assert!(matches!(error, SpeakerError::QueueChanged));
-        assert_eq!(letters(&fake), expected);
+        assert!(matches!(error, SpeakerError::WrongAccount { .. }));
+        assert_eq!(letters(&fake), left);
         assert!(fake.lock().unwrap().log.is_empty(), "nothing plays");
+
+        let (speaker, fake) = start().await;
+        let serial = speaker.serial_of(&account(TOKEN).token, &track).await;
+        assert_eq!(serial.unwrap(), Some(SERIAL));
+        assert_eq!(letters(&fake), left);
+
+        let (speaker, fake) = start().await;
+        speaker
+            .play(&id, &media(1), &account(TOKEN), PlayMode::Last)
+            .await
+            .unwrap();
+        assert_eq!(letters(&fake), format!("{left}a"));
+    }
+}
+
+/// What came out of an album cannot be told from other tracks, so it is not guessed.
+#[tokio::test]
+async fn an_album_that_moved_does_not_play() {
+    let (speaker, fake) = start(2, 1).await;
+    fake.lock().unwrap().meddler = Some(Meddler {
+        action: "Browse after adding",
+        change: insert_first,
+    });
+    let album = format!("spotify:album:{}", "a".repeat(22)).parse().unwrap();
+    let error = speaker
+        .play(
+            &"RINCON_A".parse().unwrap(),
+            &vec![album].try_into().unwrap(),
+            &account(TOKEN),
+            PlayMode::Now,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, SpeakerError::QueueChanged));
+    let fake = fake.lock().unwrap();
+    assert_eq!(fake.queue.len(), 4, "nothing of the others is removed");
+    assert!(fake.log.is_empty(), "nothing plays");
+}
+
+#[tokio::test]
+async fn only_the_checked_track_starts() {
+    let (speaker, fake) = start(2, 1).await;
+    // The app changes the queue before the old tracks go, and adds one after they are gone.
+    fake.lock().unwrap().after_clearing = Some("app?sn=99");
+    fake.lock().unwrap().meddler = Some(Meddler {
+        action: "RemoveTrackRangeFromQueue",
+        change: remove_first,
+    });
+    speaker
+        .play(
+            &"RINCON_A".parse().unwrap(),
+            &media(1),
+            &account(TOKEN),
+            PlayMode::Now,
+        )
+        .await
+        .unwrap();
+    assert_eq!(letters(&fake), "oa");
+    assert_eq!(fake.lock().unwrap().log[1], "Seek 2");
+}
+
+#[tokio::test]
+async fn a_failed_list_does_not_take_other_tracks_with_it() {
+    let id = "RINCON_A".parse().unwrap();
+    for mode in [PlayMode::Next, PlayMode::Last] {
+        let (speaker, fake) = start(3, 1).await;
+        fake.lock().unwrap().patience = Some(2);
+        fake.lock().unwrap().meddler = Some(Meddler {
+            action: "Add after adding",
+            change: remove_first,
+        });
+        let play = speaker.play(&id, &media(40), &account(TOKEN), mode).await;
+        assert!(matches!(
+            play,
+            Err(SpeakerError::Soap(SoapError::Refused(804)))
+        ));
+        let queue = fake.lock().unwrap().queue.clone();
+        let old = queue.iter().filter(|uri| uri.starts_with("old-"));
+        assert_eq!(old.count(), 2, "the app removed one of three");
     }
 }
 

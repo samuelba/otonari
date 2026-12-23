@@ -131,7 +131,7 @@ impl Watcher {
     async fn renew(&mut self, inbox: &mpsc::Sender<Notification>) {
         for source in &mut self.sources {
             if let Some(subscription) = source.subscription.take() {
-                match self.subscriber.renew(&subscription).await {
+                match self.subscriber.renew(&self.speaker, &subscription).await {
                     Ok(()) => {
                         source.subscription = Some(subscription);
                         continue;
