@@ -1026,6 +1026,7 @@ input[type="search"] {
 .window {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-s);
   transition: box-shadow 0.4s;
 }

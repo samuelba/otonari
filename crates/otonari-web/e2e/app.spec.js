@@ -43,6 +43,27 @@ for (const [device, viewport] of Object.entries({ PHONE, TABLET, DESKTOP })) {
   });
 }
 
+for (const [device, viewport, path] of [
+  ["the panel of a desktop", DESKTOP, "/"],
+  ["the page of a phone", PHONE, "/rooms"],
+]) {
+  test(`a long title stays inside its room on ${device}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const first = snapshot();
+    const study = first.outputs.find(({ id }) => id === STUDY);
+    study.playback = { ...study.playback, status: "paused", item: songs[6] };
+    await household(page, { first });
+    await page.goto(path);
+    const room = page.locator(".window:visible").filter({ hasText: songs[6].title });
+    await expect(room).toBeVisible();
+    const spill = await room.evaluate((room) => {
+      const edge = Math.min(room.getBoundingClientRect().right, innerWidth);
+      return Math.max(...[...room.querySelectorAll("button, .number")].map((part) => part.getBoundingClientRect().right - edge));
+    });
+    expect(spill).toBeLessThanOrEqual(0);
+  });
+}
+
 test("nothing plays until a room is chosen", async ({ page }) => {
   await page.setViewportSize(PHONE);
   const { sent } = await household(page);
