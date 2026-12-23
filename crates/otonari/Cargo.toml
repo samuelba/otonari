@@ -31,6 +31,7 @@ url = "2"
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
 
 [dev-dependencies]
+fontdb = "0.23"
 iced_test = "0.14"
 tempfile = "3"
 

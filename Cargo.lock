@@ -3373,6 +3373,7 @@ dependencies = [
  "axum",
  "clap",
  "directories",
+ "fontdb",
  "futures",
  "iced",
  "iced_test",

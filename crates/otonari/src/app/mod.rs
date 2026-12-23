@@ -57,7 +57,7 @@ pub fn run(link: Link, folder: &Path) -> iced::Result {
         .title(App::title)
         .theme(App::theme)
         .subscription(App::subscription)
-        .antialiasing(true)
+        .settings(widget::settings())
         .window(window::Settings {
             size,
             min_size: Some(MIN_SIZE),

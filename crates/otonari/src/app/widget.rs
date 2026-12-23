@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use std::borrow::Cow;
+
 use iced::font::Weight;
 use iced::widget::text::{IntoFragment, Wrapping};
 use iced::widget::{
@@ -17,14 +19,31 @@ use super::style::Look;
 pub const CONTROL: f32 = 36.0;
 const GLYPH: f32 = 18.0;
 
+pub const REGULAR: Font = Font::with_name("Noto Sans");
 pub const SEMIBOLD: Font = Font {
     weight: Weight::Semibold,
-    ..Font::DEFAULT
+    ..REGULAR
 };
 pub const BOLD: Font = Font {
     weight: Weight::Bold,
-    ..Font::DEFAULT
+    ..REGULAR
 };
+/// A weight that no installed font has shows as empty boxes, so all of them come with Otonari.
+pub const FONTS: [&[u8]; 3] = [
+    include_bytes!("../../../../assets/fonts/NotoSans-Regular.ttf"),
+    include_bytes!("../../../../assets/fonts/NotoSans-SemiBold.ttf"),
+    include_bytes!("../../../../assets/fonts/NotoSans-Bold.ttf"),
+];
+
+/// The settings of a window that uses them.
+pub fn settings() -> iced::Settings {
+    iced::Settings {
+        default_font: REGULAR,
+        fonts: FONTS.map(Cow::Borrowed).to_vec(),
+        antialiasing: true,
+        ..iced::Settings::default()
+    }
+}
 
 pub fn glyph<'a, M: 'a>(icon: Icon, size: f32, color: Color) -> Element<'a, M> {
     svg(icon.handle())
@@ -59,7 +78,7 @@ pub fn switch<'a, M: 'a>(
 
 /// One line of text. What does not fit is cut off.
 pub fn line<'a, M: 'a>(words: impl IntoFragment<'a>, size: f32, color: Color) -> Element<'a, M> {
-    styled_line(words, size, color, Font::DEFAULT)
+    styled_line(words, size, color, REGULAR)
 }
 
 pub fn styled_line<'a, M: 'a>(
@@ -329,6 +348,8 @@ pub fn columns(width: f32, min: f32) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use fontdb::{Database, Family, Query, Weight};
+
     use super::*;
 
     #[test]
@@ -344,5 +365,22 @@ mod tests {
     fn there_is_always_a_column() {
         assert_eq!(columns(100.0, 160.0), 1);
         assert_eq!(columns(700.0, 160.0), 4);
+    }
+
+    #[test]
+    fn every_weight_comes_with_the_app() {
+        let mut fonts = Database::new();
+        for font in FONTS {
+            fonts.load_font_data(font.to_vec());
+        }
+        for weight in [Weight::NORMAL, Weight::SEMIBOLD, Weight::BOLD] {
+            let query = Query {
+                families: &[Family::Name("Noto Sans")],
+                weight,
+                ..Query::default()
+            };
+            let face = fonts.query(&query).and_then(|id| fonts.face(id)).unwrap();
+            assert_eq!(face.weight, weight);
+        }
     }
 }

@@ -42,12 +42,7 @@ fn songs() -> Vec<Item> {
     vec![
         item(1, "Paper Lanterns", "Mira Halden", "Evening Rooms"),
         item(2, "The Slow Tide", "Harbour Choir", "Low Water"),
-        item(
-            3,
-            "A Very Long Title About Everything That Happened Last Summer by the Lake",
-            "The Orchestra of Unfinished Sentences and Friends",
-            "Everything That Happened, Collected and Remastered",
-        ),
+        item(3, "Glass Garden", "Ada Voss", "Glass Garden"),
         item(4, "窓の灯り", "小川ゆき", "隣の音"),
         item(
             5,
@@ -57,7 +52,12 @@ fn songs() -> Vec<Item> {
         ),
         item(6, "Northbound", "Ivo Lindqvist", "Night Trains"),
         item(7, "Copper Kettle", "Mira Halden", "Evening Rooms"),
-        item(8, "Glass Garden", "Ada Voss", "Glass Garden"),
+        item(
+            8,
+            "A Very Long Title About Everything That Happened Last Summer by the Lake",
+            "The Orchestra of Unfinished Sentences and Friends",
+            "Everything That Happened, Collected and Remastered",
+        ),
     ]
 }
 
@@ -146,7 +146,13 @@ fn household() -> Event {
 }
 
 fn picture(url: &str) -> Picture {
-    const SIDE: u8 = 64;
+    // Large pictures take long to make, and only matter to somebody who looks at them.
+    let side: u16 = if std::env::var_os("OTONARI_PREVIEW").is_some() {
+        320
+    } else {
+        64
+    };
+    let scale = f32::from(side) / 320.0;
     let number: usize = url.trim_start_matches("cover-").parse().unwrap_or(0);
     let colors = [
         (0x2b, 0x3a, 0x67),
@@ -157,20 +163,21 @@ fn picture(url: &str) -> Picture {
         (0x4a, 0x8f, 0xb8),
         (0xb0, 0x3a, 0x5b),
     ];
-    let (r, g, b) = colors[number % colors.len()];
-    let pixels = (0..SIDE).flat_map(|y| {
-        (0..SIDE).flat_map(move |x| {
-            let is_moon = (i32::from(x) - 42).pow(2) + (i32::from(y) - 22).pow(2) < 110;
-            let light = if is_moon { 90 } else { y / 2 };
-            [r, g, b]
-                .map(|channel: u8| channel.saturating_add(light))
-                .into_iter()
-                .chain([255])
+    let (red, green, blue) = colors[number % colors.len()];
+    let tint = Color::from_rgb8(red, green, blue);
+    let pixels = (0..side).flat_map(|y| {
+        (0..side).flat_map(move |x| {
+            let (x, y) = (f32::from(x) / scale, f32::from(y) / scale);
+            let moon = (52.5 - (x - 210.0).hypot(y - 110.0)).clamp(0.0, 1.0);
+            let shade = y / 10.0;
+            let light = (shade + (90.0 - shade) * moon) / 255.0;
+            let [red, green, blue] = [tint.r, tint.g, tint.b].map(|part| (part + light).min(1.0));
+            Color::from_rgb(red, green, blue).into_rgba8()
         })
     });
     Picture {
-        handle: Handle::from_rgba(SIDE.into(), SIDE.into(), pixels.collect::<Vec<u8>>()),
-        tint: Color::from_rgb8(r, g, b),
+        handle: Handle::from_rgba(side.into(), side.into(), pixels.collect::<Vec<u8>>()),
+        tint,
     }
 }
 
@@ -241,7 +248,7 @@ fn draw(app: &mut App, name: &str, on: Option<&str>) -> Vec<Message> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut simulator =
-        iced_test::simulator::Simulator::with_size(iced::Settings::default(), app.size, app.view());
+        iced_test::simulator::Simulator::with_size(super::widget::settings(), app.size, app.view());
     let snapshot = simulator.snapshot(&app.theme).expect("the window draws");
     if let Some(folder) = std::env::var_os("OTONARI_PREVIEW") {
         let path = std::path::Path::new(&folder).join(name);
@@ -408,7 +415,7 @@ fn a_slider_that_changes_its_room_under_the_pointer_moves_nothing() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let renderer = <iced::Renderer as Headless>::new(
-        iced::Font::DEFAULT,
+        super::widget::REGULAR,
         iced::Pixels(16.0),
         Some("tiny-skia"),
     );
