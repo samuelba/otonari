@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 
 use iced::{Task, task};
+use otonari_core::api::SonosAccount;
 use otonari_core::{OutputId, ProfileId, Volume};
-use otonari_engine::{Settings, SonosAccount};
+use otonari_engine::Settings;
 use otonari_spotify::ClientId;
 
 use super::prefs::Appearance;

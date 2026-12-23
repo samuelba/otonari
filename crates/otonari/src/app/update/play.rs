@@ -1,14 +1,11 @@
 //! Has music play in the chosen room.
 
 use iced::Task;
+use otonari_core::client::{PLAYS_AT_MOST, Place, Shelf};
 use otonari_core::{Action, Answer, MediaList, MediaUri, PlayMode, ProfileId, Within};
 
-use crate::app::shelf::Shelf;
-use crate::app::{App, Message, Place};
+use crate::app::{App, Message};
 use crate::link::Link;
-
-/// Enough to listen to for most of a day.
-const PLAYS_AT_MOST: usize = 200;
 
 impl App {
     pub(super) fn play(&mut self, media: Vec<MediaUri>, mode: PlayMode) -> Task<Message> {
@@ -18,26 +15,12 @@ impl App {
         }
     }
 
-    pub(super) fn play_from(&mut self, shelf: Shelf, start: usize) -> Task<Message> {
+    pub(super) fn play_from(&mut self, shelf: &Shelf, start: usize) -> Task<Message> {
         let Some(place) = self.place() else {
             return self.ask_for_a_room();
         };
-        let list = self.shelf(&shelf);
-        let tracks = list.map(|list| list.tracks.iter().skip(start));
-        let tracks = tracks.into_iter().flatten();
-        let media = tracks.filter_map(|item| item.uri.clone()).collect();
-        let length = list
-            .filter(|list| list.next.is_none())
-            .map(|list| list.tracks.len());
-        let count = |number: usize| u32::try_from(number).ok();
-        let within = match (shelf, length.and_then(count), count(start)) {
-            (Shelf::Tracks(of), Some(length), Some(position)) => Some(Within {
-                of,
-                position,
-                length,
-            }),
-            _ => None,
-        };
+        let list = self.shelf(shelf);
+        let (media, within) = list.map(|list| list.from(shelf, start)).unwrap_or_default();
         self.play_in(place, media, within, PlayMode::Now)
     }
 

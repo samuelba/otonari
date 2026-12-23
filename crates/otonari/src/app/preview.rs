@@ -5,17 +5,17 @@ use iced::widget::image::Handle;
 use iced::{Color, Size, mouse};
 use iced_test::core::renderer::Headless;
 use iced_test::runtime::user_interface::{Cache, UserInterface};
+use otonari_core::api::SonosAccount;
+use otonari_core::client::Shelf;
 use otonari_core::{
     Answer, Entry, Event, Item, LocalPlayer, LocalStage, MediaUri, Output, OutputId, Page as Part,
     Playback, Profile, Queue, Repeat, SearchResults, State, Status, Volume,
 };
 use otonari_design::Scheme;
-use otonari_engine::SonosAccount;
 
 use super::art::Picture;
 use super::prefs::{Appearance, Prefs};
 use super::settings::Setting;
-use super::shelf::Shelf;
 use super::{App, Message, Page, now_ms};
 use crate::link::Link;
 
@@ -208,8 +208,8 @@ pub fn demo(scheme: Scheme, size: Size) -> App {
         (Shelf::of(&uri("playlist", 1)), tracks(songs())),
     ];
     for (shelf, answer) in shelves {
-        app.shelves.open(&alex, &shelf);
-        app.shelves.loaded(&alex, &shelf, 0, Ok(answer));
+        app.shelves.open(&alex, &shelf, 0);
+        app.shelves.loaded(&alex, &shelf, 0, Ok(answer), 0);
     }
     let queue = Queue {
         items: songs(),
@@ -439,7 +439,7 @@ fn a_slider_that_changes_its_room_under_the_pointer_moves_nothing() {
     for message in messages {
         let _ = app.update(message);
     }
-    assert!(!app.turning.contains_key(&study));
+    assert!(app.dials.value(&study).is_none());
 }
 
 #[test]

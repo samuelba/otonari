@@ -1,12 +1,20 @@
 //! Lists from somebody's library, kept so that going back is instant.
 
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
 
-use otonari_core::{Answer, Entry, Item, MediaKind, MediaUri, Page, ProfileId, Query};
+use super::PLAYS_AT_MOST;
+use crate::{Answer, Entry, Item, MediaKind, MediaUri, Page, ProfileId, Query, Within};
 
 /// Older lists are loaded again when they are opened, but shown until then.
-const FRESH: Duration = Duration::from_secs(5 * 60);
+const FRESH_MS: u64 = 5 * 60 * 1000;
+
+/// What the first page shows.
+pub const HOME: [Shelf; 4] = [
+    Shelf::Recent,
+    Shelf::Playlists,
+    Shelf::TopTracks,
+    Shelf::TopArtists,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Shelf {
@@ -52,10 +60,31 @@ pub struct List {
     pub next: Option<u32>,
     pub loading: bool,
     pub error: Option<String>,
-    loaded: Option<Instant>,
+    loaded: Option<u64>,
 }
 
-#[derive(Debug, Default)]
+impl List {
+    /// What plays after track `start` of `shelf` was pressed, and where that comes from if the
+    /// whole of it is known.
+    pub fn from(&self, shelf: &Shelf, start: usize) -> (Vec<MediaUri>, Option<Within>) {
+        let media = self.tracks.iter().skip(start);
+        let media = media.filter_map(|item| item.uri.clone());
+        let media = media.take(PLAYS_AT_MOST).collect();
+        let length = self.next.is_none().then_some(self.tracks.len());
+        let count = |number: usize| u32::try_from(number).ok();
+        let within = match (shelf, length.and_then(count), count(start)) {
+            (Shelf::Tracks(of), Some(length), Some(position)) => Some(Within {
+                of: of.clone(),
+                position,
+                length,
+            }),
+            _ => None,
+        };
+        (media, within)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct Shelves(BTreeMap<(ProfileId, Shelf), List>);
 
 impl Shelves {
@@ -64,9 +93,9 @@ impl Shelves {
     }
 
     /// Whether `shelf` has to be loaded now. Notes that it is.
-    pub fn open(&mut self, profile: &ProfileId, shelf: &Shelf) -> bool {
+    pub fn open(&mut self, profile: &ProfileId, shelf: &Shelf, now_ms: u64) -> bool {
         let list = self.entry(profile, shelf);
-        let is_fresh = list.loaded.is_some_and(|loaded| loaded.elapsed() < FRESH);
+        let is_fresh = list.loaded.is_some_and(|loaded| now_ms < loaded + FRESH_MS);
         if list.loading || is_fresh {
             return false;
         }
@@ -90,6 +119,7 @@ impl Shelves {
         shelf: &Shelf,
         offset: u32,
         answer: Result<Answer, String>,
+        now_ms: u64,
     ) {
         let list = self.0.get_mut(&(profile.clone(), shelf.clone()));
         // Otherwise it was forgotten on the way.
@@ -107,7 +137,7 @@ impl Shelves {
             }
         }
         if offset == 0 {
-            list.loaded = Some(Instant::now());
+            list.loaded = Some(now_ms);
         }
     }
 
@@ -156,22 +186,22 @@ mod tests {
         let sam: ProfileId = "sam".parse().unwrap();
         let mut shelves = Shelves::default();
         let shelf = Shelf::Liked;
-        assert!(shelves.open(&sam, &shelf));
-        assert!(!shelves.open(&sam, &shelf), "already on its way");
+        assert!(shelves.open(&sam, &shelf, 0));
+        assert!(!shelves.open(&sam, &shelf, 0), "already on its way");
         assert_eq!(shelves.more(&sam, &shelf), None);
-        shelves.loaded(&sam, &shelf, 0, Ok(page(2, Some(2))));
-        assert!(!shelves.open(&sam, &shelf), "still fresh");
+        shelves.loaded(&sam, &shelf, 0, Ok(page(2, Some(2))), 0);
+        assert!(!shelves.open(&sam, &shelf, 0), "still fresh");
         assert_eq!(shelves.more(&sam, &shelf), Some(2));
         assert_eq!(shelves.more(&sam, &shelf), None);
-        shelves.loaded(&sam, &shelf, 2, Ok(page(1, None)));
+        shelves.loaded(&sam, &shelf, 2, Ok(page(1, None)), 0);
         let list = shelves.get(Some(&sam), &shelf).unwrap();
         assert_eq!((list.tracks.len(), list.next), (3, None));
         shelves.outdated(&sam, &shelf);
-        assert!(shelves.open(&sam, &shelf));
-        shelves.loaded(&sam, &shelf, 0, Err("no".into()));
+        assert!(shelves.open(&sam, &shelf, 0));
+        shelves.loaded(&sam, &shelf, 0, Err("no".into()), 0);
         let list = shelves.get(Some(&sam), &shelf).unwrap();
         assert_eq!(list.tracks.len(), 3, "an error hides nothing");
-        assert!(shelves.open(&sam, &shelf));
+        assert!(shelves.open(&sam, &shelf, 0));
         assert!(shelves.get(None, &shelf).is_none());
     }
 
@@ -180,22 +210,56 @@ mod tests {
         let sam: ProfileId = "sam".parse().unwrap();
         let mut shelves = Shelves::default();
         let shelf = Shelf::Liked;
-        assert!(shelves.open(&sam, &shelf));
-        shelves.loaded(&sam, &shelf, 0, Ok(page(2, Some(2))));
+        assert!(shelves.open(&sam, &shelf, 0));
+        shelves.loaded(&sam, &shelf, 0, Ok(page(2, Some(2))), 0);
         assert_eq!(shelves.more(&sam, &shelf), Some(2));
-        shelves.loaded(&sam, &shelf, 2, Err("offline".into()));
+        shelves.loaded(&sam, &shelf, 2, Err("offline".into()), 0);
         assert!(shelves.get(Some(&sam), &shelf).unwrap().error.is_some());
         assert_eq!(shelves.more(&sam, &shelf), Some(2));
         assert_eq!(shelves.get(Some(&sam), &shelf).unwrap().error, None);
     }
 
     #[test]
+    fn old_lists_are_loaded_again() {
+        let sam: ProfileId = "sam".parse().unwrap();
+        let mut shelves = Shelves::default();
+        assert!(shelves.open(&sam, &Shelf::Liked, 0));
+        shelves.loaded(&sam, &Shelf::Liked, 0, Ok(page(1, None)), 10);
+        assert!(!shelves.open(&sam, &Shelf::Liked, 9 + FRESH_MS));
+        assert!(shelves.open(&sam, &Shelf::Liked, 10 + FRESH_MS));
+    }
+
+    #[test]
+    fn only_a_complete_list_says_where_a_track_is() {
+        let uri: MediaUri = "spotify:track:4uLU6hMCjMI75M1A2tKUQC".parse().unwrap();
+        let album: MediaUri = "spotify:album:4uLU6hMCjMI75M1A2tKUQC".parse().unwrap();
+        let Answer::Tracks(mut page) = page(3, None) else {
+            unreachable!()
+        };
+        page.items[2].uri = Some(uri.clone());
+        let mut list = List {
+            tracks: page.items,
+            ..List::default()
+        };
+        let within = Within {
+            of: album.clone(),
+            position: 1,
+            length: 3,
+        };
+        let shelf = Shelf::Tracks(album);
+        assert_eq!(list.from(&shelf, 1), (vec![uri], Some(within)));
+        assert_eq!(list.from(&Shelf::Liked, 1).1, None);
+        list.next = Some(3);
+        assert_eq!(list.from(&shelf, 1).1, None);
+    }
+
+    #[test]
     fn another_login_starts_with_nothing() {
         let sam: ProfileId = "sam".parse().unwrap();
         let mut shelves = Shelves::default();
-        assert!(shelves.open(&sam, &Shelf::Liked));
+        assert!(shelves.open(&sam, &Shelf::Liked, 0));
         shelves.forget(&sam);
-        shelves.loaded(&sam, &Shelf::Liked, 0, Ok(page(2, None)));
+        shelves.loaded(&sam, &Shelf::Liked, 0, Ok(page(2, None)), 0);
         assert!(shelves.get(Some(&sam), &Shelf::Liked).is_none());
     }
 }

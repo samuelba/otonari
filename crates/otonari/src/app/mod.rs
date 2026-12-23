@@ -4,7 +4,6 @@ mod art;
 mod icon;
 mod prefs;
 mod settings;
-mod shelf;
 mod style;
 mod update;
 mod view;
@@ -13,12 +12,12 @@ mod widget;
 #[cfg(test)]
 mod preview;
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use iced::keyboard;
 use iced::{Size, Subscription, Task, Theme, window};
+use otonari_core::client::{Dials, Followed, List, Place, Presses, Shelf, Shelves};
 use otonari_core::{
     Action, Answer, Entry, Event, Item, MediaUri, Output, OutputId, PlayMode, ProfileId, Queue,
     SearchResults, State, Status, Volume,
@@ -32,7 +31,6 @@ use crate::link::Link;
 use art::Covers;
 use prefs::Prefs;
 use settings::{Setting, Setup};
-use shelf::{Shelf, Shelves};
 use style::Look;
 
 const SEARCH: &str = "search";
@@ -126,39 +124,12 @@ pub enum Message {
     Close,
 }
 
-/// A volume that is being changed. It is sent again only when the speaker has answered, so that a
-/// slow one is not flooded.
-#[derive(Debug, Clone, Copy)]
-struct Turning {
-    value: f32,
-    sent: Option<Volume>,
-    busy: bool,
-    held: bool,
-    since: Instant,
-}
-
-/// Where music plays and from whose account, as chosen when it was asked for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Place {
-    output: OutputId,
-    /// `None` leaves it to the room, when it belongs to somebody.
-    profile: Option<ProfileId>,
-}
-
 /// A jump within a track that is being chosen.
 #[derive(Debug, Clone)]
 struct Seek {
     room: OutputId,
     track: Option<MediaUri>,
     position: f32,
-}
-
-/// The room in the player while none is chosen. New music never plays there on its own.
-#[derive(Debug, Default)]
-struct Followed {
-    room: Option<OutputId>,
-    /// Somebody used it, so it stays when it pauses.
-    is_used: bool,
 }
 
 #[derive(Debug, Default)]
@@ -177,14 +148,6 @@ struct Toast {
     until: Instant,
 }
 
-/// What a command will do to a room. What the room reports meanwhile is older.
-#[derive(Debug, Clone, Copy)]
-struct Pressed {
-    command: u64,
-    shown: Status,
-    reported: Status,
-}
-
 pub struct App {
     link: Link,
     prefs: Prefs,
@@ -201,14 +164,12 @@ pub struct App {
     shelves: Shelves,
     search: Search,
     covers: Covers,
-    turning: BTreeMap<OutputId, Turning>,
+    dials: Dials,
     /// The room whose volume is under the pointer. Another one may take its place on the screen.
     dragging: Option<OutputId>,
     seeking: Option<Seek>,
     followed: Followed,
-    /// Rooms that were told to play or pause, until they have done it.
-    pressed: BTreeMap<OutputId, Pressed>,
-    commands: u64,
+    presses: Presses,
     /// Counts what was asked to play, so that a list that took long does not replace later music.
     wish: u64,
     queue: Option<(OutputId, Result<Queue, String>)>,
@@ -281,12 +242,11 @@ impl App {
             shelves: Shelves::default(),
             search: Search::default(),
             covers: Covers::default(),
-            turning: BTreeMap::new(),
+            dials: Dials::default(),
             dragging: None,
             seeking: None,
             followed: Followed::default(),
-            pressed: BTreeMap::new(),
-            commands: 0,
+            presses: Presses::default(),
             wish: 0,
             queue: None,
             heart: None,
@@ -321,7 +281,7 @@ impl App {
 
     fn subscription(&self) -> Subscription<Message> {
         let moving = self.toast.is_some()
-            || !self.turning.is_empty()
+            || !self.dials.is_empty()
             || self
                 .leader()
                 .is_some_and(|room| room.playback.status == Status::Playing);
@@ -339,19 +299,8 @@ impl App {
         ])
     }
 
-    /// Whose library is shown: who was chosen, or the first who is logged in.
     fn viewer(&self) -> Option<&ProfileId> {
-        let profiles = self.state.profiles();
-        let logged_in = |id: &&ProfileId| profiles.get(*id).is_some_and(|one| one.has_spotify);
-        let chosen = self.prefs.viewer.as_ref().filter(logged_in);
-        chosen.or_else(|| profiles.keys().find(logged_in))
-    }
-
-    /// Everything music can play on, by name.
-    fn outputs(&self) -> Vec<&Output> {
-        let mut outputs: Vec<_> = self.state.outputs().values().collect();
-        outputs.sort_by_key(|output| output.name.to_lowercase());
-        outputs
+        self.state.viewer(self.prefs.viewer.as_ref())
     }
 
     /// Where new music plays: the chosen room. Never a guess, not even when there is only one: the
@@ -373,29 +322,11 @@ impl App {
         if self.dragging.is_some() || self.seeking.is_some() {
             return;
         }
-        let plays =
-            |output: &Output| matches!(output.playback.status, Status::Playing | Status::Loading);
-        let room = self.followed.room.as_ref();
-        let room = room.and_then(|room| self.state.leader(room));
-        if room.is_some_and(|room| self.followed.is_used || plays(room)) {
-            return;
-        }
-        let playing = self.outputs().into_iter().find(|output| plays(output));
-        self.followed = Followed {
-            room: playing.map(|output| output.id.clone()),
-            is_used: false,
-        };
+        self.followed = std::mem::take(&mut self.followed).follow(&self.state);
     }
 
     fn place(&self) -> Option<Place> {
-        let output = self.target()?;
-        let rooms = [Some(output), self.state.leader(&output.id)];
-        let mut rooms = rooms.into_iter().flatten();
-        let has_owner = rooms.any(|room| room.default_profile.is_some());
-        Some(Place {
-            output: output.id.clone(),
-            profile: self.viewer().filter(|_| !has_owner).cloned(),
-        })
+        self.state.place(&self.target()?.id, self.viewer())
     }
 
     /// Where the pointer wants to go in the current track.
@@ -416,25 +347,12 @@ impl App {
         self.leader()?.playback.item.as_ref()
     }
 
-    /// `room` and everything that plays along, the leader first.
-    fn group(&self, leader: &OutputId) -> Vec<&Output> {
-        let first = self.state.outputs().get(leader).into_iter();
-        let others = self.outputs().into_iter().filter(|output| {
-            output.id != *leader
-                && self
-                    .state
-                    .leader(&output.id)
-                    .is_some_and(|it| it.id == *leader)
-        });
-        first.chain(others).collect()
-    }
-
     fn volume(&self, output: &Output) -> f32 {
-        let turning = self.turning.get(&output.id).map(|turning| turning.value);
-        turning.unwrap_or_else(|| f32::from(output.volume.percent()))
+        let turned = self.dials.value(&output.id);
+        turned.unwrap_or_else(|| f32::from(output.volume.percent()))
     }
 
-    fn shelf(&self, shelf: &Shelf) -> Option<&shelf::List> {
+    fn shelf(&self, shelf: &Shelf) -> Option<&List> {
         self.shelves.get(self.viewer(), shelf)
     }
 

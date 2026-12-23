@@ -486,6 +486,7 @@ impl Home {
                 renew: Duration::from_secs(60),
                 retry: Duration::from_millis(20),
             },
+            network: None,
             pace: Pace {
                 first: Duration::from_millis(100),
                 between: Duration::from_millis(10),

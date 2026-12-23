@@ -324,7 +324,7 @@ impl App {
     /// Whose account plays in which room.
     fn owners(&self) -> View<'_> {
         let look = self.look;
-        let rooms = self.outputs().into_iter();
+        let rooms = self.state.by_name().into_iter();
         let rooms: Vec<_> = rooms
             .filter(|room| room.id != OutputId::Local)
             .map(|room| self.owner(room))

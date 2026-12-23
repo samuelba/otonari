@@ -21,6 +21,5 @@ pub use engine::{Config, Engine};
 pub use error::EngineError;
 pub use otonari_soloist as soloist;
 pub use pace::Pace;
-pub use settings::{Person, Settings};
-pub use setup::SonosAccount;
+pub use settings::{Person, Settings, SonosSettings};
 pub use store::Store;

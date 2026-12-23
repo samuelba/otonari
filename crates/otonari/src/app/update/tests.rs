@@ -107,7 +107,7 @@ fn a_pressed_button_does_not_flip_back() {
     told.playback.status = Status::Playing;
     let _ = app.update(Message::Told(Event::OutputChanged { output: told }));
     assert_eq!(status(&app), Status::Paused, "in every kind of news");
-    let _ = app.update(Message::Done(app.commands, Ok(None)));
+    let _ = app.update(Message::Done(app.presses.last(), Ok(None)));
     assert_eq!(status(&app), Status::Paused);
     now(&mut app, "RINCON_1", Status::Playing);
     assert_eq!(status(&app), Status::Playing, "somebody else goes on");
@@ -119,21 +119,21 @@ fn a_command_that_failed_leaves_no_trace() {
     let failed = || Err("No answer".into());
     let status = |app: &App| app.leader().unwrap().playback.status;
     let _ = app.update(Message::PlayPause);
-    let _ = app.update(Message::Done(app.commands, failed()));
+    let _ = app.update(Message::Done(app.presses.last(), failed()));
     assert_eq!(status(&app), Status::Playing, "it did not pause");
 
     let _ = app.update(Message::Choose(room("RINCON_4")));
     let before = status(&app);
     let _ = app.update(Message::Play(vec![uri("track", 2)], PlayMode::Now));
-    let play = app.commands;
+    let play = app.presses.last();
     let _ = app.update(Message::PlayPause);
-    let pause = app.commands;
+    let pause = app.presses.last();
     let _ = app.update(Message::Done(play, failed()));
     assert_eq!(status(&app), Status::Paused, "the later one counts");
     let _ = app.update(Message::Done(pause, failed()));
     assert_eq!(status(&app), before);
     let _ = app.update(Message::Play(vec![uri("track", 2)], PlayMode::Now));
-    let _ = app.update(Message::Done(app.commands, failed()));
+    let _ = app.update(Message::Done(app.presses.last(), failed()));
     assert_eq!(status(&app), before);
 }
 
@@ -203,11 +203,13 @@ fn a_drag_stays_with_its_room() {
     now(&mut app, "RINCON_3", Status::Playing);
     assert_eq!(app.output().unwrap().id, living);
     let _ = app.update(Message::VolumeMoved(nursery.clone(), 70.0));
-    assert!(!app.turning.contains_key(&nursery));
+    assert!(app.dials.value(&nursery).is_none());
     let _ = app.update(Message::Released);
-    assert!(!app.turning[&living].held);
+    let _ = app.update(Message::VolumeSent(living.clone(), Ok(())));
+    app.dials.reported(&living);
+    assert!(app.dials.is_empty(), "it was let go");
     let _ = app.update(Message::VolumeMoved(nursery.clone(), 15.0));
-    assert!(app.turning.contains_key(&nursery));
+    assert!(app.dials.value(&nursery).is_some());
 }
 
 #[test]
@@ -319,7 +321,6 @@ fn a_moving_slider_is_not_pulled_back() {
     let mut app = app();
     let id = room("RINCON_1");
     let shown = |app: &App| app.volume(app.state.outputs().get(&id).unwrap());
-    let sent = |app: &App| app.turning.get(&id).and_then(|turning| turning.sent);
     let report = |volume| {
         Message::Told(Event::VolumeChanged {
             output: id.clone(),
@@ -329,11 +330,9 @@ fn a_moving_slider_is_not_pulled_back() {
     };
     let _ = app.update(Message::VolumeMoved(id.clone(), 40.0));
     let _ = app.update(Message::VolumeMoved(id.clone(), 50.0));
-    assert_eq!(sent(&app), Some(Volume::new(40)), "one at a time");
     let _ = app.update(report(40));
     assert!((shown(&app) - 50.0).abs() < 0.1);
     let _ = app.update(Message::VolumeSent(id.clone(), Ok(())));
-    assert_eq!(sent(&app), Some(Volume::new(50)), "then the latest");
     let _ = app.update(Message::Released);
     let _ = app.update(Message::VolumeSent(id.clone(), Ok(())));
     assert!((shown(&app) - 50.0).abs() < 0.1);
@@ -348,7 +347,7 @@ fn a_volume_that_did_not_arrive_goes_back() {
     let id = room("RINCON_1");
     let _ = app.update(Message::VolumeMoved(id.clone(), 70.0));
     let _ = app.update(Message::VolumeSent(id, Err("No answer".into())));
-    assert!(app.turning.is_empty());
+    assert!(app.dials.is_empty());
     assert_eq!(app.toast.as_ref().unwrap().text, "No answer");
 }
 

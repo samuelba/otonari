@@ -1,10 +1,11 @@
 //! The window's connection to the engine. Errors arrive as text, ready to be shown.
 
 use futures::{SinkExt as _, Stream};
+use otonari_core::api::{SonosAccount, sentence as text};
 use otonari_core::{
     Action, Answer, Command, Event, MediaUri, OutputId, ProfileId, Query, Queue, Volume,
 };
-use otonari_engine::{Engine, EngineError, Settings, SonosAccount};
+use otonari_engine::{Engine, EngineError, Settings};
 use tokio::sync::broadcast::error::RecvError;
 
 type Result<T> = std::result::Result<T, String>;
@@ -14,14 +15,6 @@ pub struct Link {
     /// Previews have none.
     engine: Option<Engine>,
     can_change: bool,
-}
-
-fn text(error: impl std::fmt::Display) -> String {
-    let error = error.to_string();
-    let mut letters = error.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + letters.as_str()
-    })
 }
 
 impl Link {
@@ -186,9 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn errors_read_as_sentences() {
-        assert_eq!(text("there is no output"), "There is no output");
-        assert_eq!(text(""), "");
+    fn a_preview_has_no_engine() {
         assert!(Link::nowhere().engine().is_err());
     }
 }

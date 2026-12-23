@@ -41,8 +41,7 @@ fn main() -> anyhow::Result<()> {
     let folder = folder.context("there is no home folder to keep the settings in")?;
     let store = Store::open(&folder).context("cannot open the settings folder")?;
     let runtime = tokio::runtime::Runtime::new()?;
-    // Two engines would overwrite each other's logins.
-    let Some(_only_one) = paths::lock(&folder)? else {
+    let Some(_only_one) = store.lock()? else {
         // The window that is open could change things.
         anyhow::ensure!(
             !cli.look_only,

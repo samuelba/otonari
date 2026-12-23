@@ -4,11 +4,11 @@ use std::num::NonZeroU32;
 
 use iced::widget::{Column, Row, button, column, container, row, space, text, text_input};
 use iced::{Alignment, Length};
+use otonari_core::client::{List, Shelf};
 use otonari_core::{Action, Entry, Item, MediaKind, OutputId, PlayMode};
 use otonari_design::{radius, space as gap};
 
 use super::super::icon::Icon;
-use super::super::shelf::{List, Shelf};
 use super::super::{App, Message, Page, SEARCH, art, widget};
 use super::lists::Track;
 use super::{Layout, View};
@@ -22,7 +22,7 @@ impl App {
         let greeting = format!("Hello, {}", self.name(viewer));
         let people = (self.layout() != Layout::Desktop).then(|| self.people());
         let mut page = column![widget::title(greeting, look), people].spacing(gap::XL);
-        for shelf in super::super::update::HOME {
+        for shelf in otonari_core::client::HOME {
             if let Some(section) = self.section(&shelf) {
                 page = page.push(section);
             }

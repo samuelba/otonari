@@ -1,6 +1,6 @@
 //! Settings and logins on disk, readable only by their owner.
 
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -25,6 +25,17 @@ impl Store {
             .mode(0o700)
             .create(directory.join("logins"))?;
         Ok(Self { directory })
+    }
+
+    /// Claims the folder for this process, until the file is dropped. `None` when another one has
+    /// it. Two engines would overwrite each other's logins.
+    pub fn lock(&self) -> io::Result<Option<File>> {
+        let file = File::create(self.directory.join("lock"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(error)) => Err(error),
+        }
     }
 
     /// Fails for a damaged file instead of starting over, which would overwrite it later.
@@ -62,7 +73,8 @@ impl Store {
     }
 }
 
-fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+/// The value in the file at `path`, if there is one.
+pub fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     let text = match fs::read(path) {
         Ok(text) => text,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -78,8 +90,9 @@ fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     })
 }
 
-/// Replaces the file in one step, so that a crash leaves the old or the new one.
-fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
+/// Replaces the file in one step, so that a crash leaves the old or the new one. Only its owner can
+/// read it.
+pub fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let new = path.with_extension("new");
     let mut file = OpenOptions::new()
         .write(true)
@@ -122,6 +135,17 @@ mod tests {
         store.delete_login(&kids).unwrap();
         store.delete_login(&kids).unwrap();
         assert_eq!(store.login(&kids).unwrap(), None);
+    }
+
+    #[test]
+    fn a_folder_has_one_user() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        let first = store.lock().unwrap();
+        assert!(first.is_some());
+        assert!(store.lock().unwrap().is_none());
+        drop(first);
+        assert!(store.lock().unwrap().is_some());
     }
 
     #[test]

@@ -1,7 +1,9 @@
 //! What every part of Otonari agrees on: outputs, profiles, media, commands and state. No I/O, so it
 //! also compiles to WebAssembly.
 
+pub mod api;
 pub mod catalog;
+pub mod client;
 pub mod command;
 pub mod local;
 pub mod media;

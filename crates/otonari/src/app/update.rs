@@ -5,27 +5,19 @@ use std::time::{Duration, Instant};
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::operation;
 use iced::{Task, window};
+use otonari_core::client::{HOME, Shelf, foresee, outcome};
 use otonari_core::{
     Action, Answer, Event, MediaKind, MediaUri, OutputId, PlayMode, Playback, Profile, ProfileId,
-    Query, Status,
+    Query, Status, Volume,
 };
 
 use super::art::{self, Key as CoverKey};
-use super::shelf::Shelf;
 use super::style::Look;
-use super::{App, CONTENT, Message, Page, Pressed, SEARCH, Seek, Turning, now_ms};
+use super::{App, CONTENT, Message, Page, SEARCH, Seek, now_ms};
 use crate::desktop::mpris::{Control, Shown};
 
 const TYPING: Duration = Duration::from_millis(300);
-/// How long a volume that was let go is shown while the speaker has not reported it.
-const SETTLES: Duration = Duration::from_millis(1500);
 const HISTORY: usize = 50;
-pub const HOME: [Shelf; 4] = [
-    Shelf::Recent,
-    Shelf::Playlists,
-    Shelf::TopTracks,
-    Shelf::TopArtists,
-];
 
 mod play;
 
@@ -80,7 +72,8 @@ impl App {
                 return self.refresh_queue();
             }
             Message::Loaded(profile, shelf, offset, answer) => {
-                self.shelves.loaded(&profile, &shelf, offset, answer);
+                self.shelves
+                    .loaded(&profile, &shelf, offset, answer, now_ms());
             }
             Message::More(shelf) => return self.load_more(shelf),
             Message::Search(text) => return self.type_search(text),
@@ -92,7 +85,7 @@ impl App {
             Message::Found(generation, answer) => self.found(generation, answer),
             Message::Play(media, mode) => return self.play(media, mode),
             Message::PlayAll(shelf) => return self.play_all(shelf),
-            Message::PlayFrom(shelf, start) => return self.play_from(shelf, start),
+            Message::PlayFrom(shelf, start) => return self.play_from(&shelf, start),
             Message::Gathered(wish, place, media) => match media {
                 _ if wish != self.wish => {}
                 Ok(media) => return self.play_in(place, media, None, PlayMode::Now),
@@ -101,7 +94,10 @@ impl App {
             Message::PlayPause => return self.play_pause(),
             Message::Do(output, action) => return self.execute(output, action),
             Message::Done(command, done) => {
-                self.settle(command, done.is_ok());
+                let settled = self.presses.settle(&self.state, command, done.is_ok());
+                if let Some(event) = settled {
+                    self.told(event);
+                }
                 match done {
                     Ok(None) => {}
                     Ok(Some(text)) | Err(text) => self.say(text),
@@ -117,7 +113,7 @@ impl App {
             Message::Seeking(position) => self.seek(position),
             Message::Released => {
                 if let Some(output) = self.dragging.take() {
-                    self.let_go(&output);
+                    self.dials.let_go(&output, now_ms());
                 }
                 return self.seek_released();
             }
@@ -160,57 +156,13 @@ impl App {
     }
 
     fn reported(&mut self, mut event: Event) {
-        self.hold(&mut event);
+        self.presses.hold(&mut event);
         self.told(event);
-    }
-
-    /// Keeps what was pressed on the screen while rooms report what they did before.
-    fn hold(&mut self, event: &mut Event) {
-        let reported = match event {
-            Event::PlaybackChanged { output, playback } => vec![(&*output, playback)],
-            Event::OutputChanged { output } => vec![(&output.id, &mut output.playback)],
-            Event::Snapshot { outputs, .. } => {
-                let outputs = outputs.iter_mut();
-                outputs.map(|one| (&one.id, &mut one.playback)).collect()
-            }
-            _ => return,
-        };
-        for (output, playback) in reported {
-            if let Some(pressed) = self.pressed.get_mut(output) {
-                pressed.reported = playback.status;
-                // A list may still grow long after it has started. Before that, the old music pauses.
-                let has_started = playback.status == Status::Playing;
-                if pressed.shown != Status::Loading || !has_started {
-                    playback.status = pressed.shown;
-                }
-            }
-        }
-    }
-
-    /// After `command` was carried out, or failed and changed nothing.
-    fn settle(&mut self, command: u64, is_done: bool) {
-        let mut pressed = self.pressed.iter();
-        let Some((output, _)) = pressed.find(|(_, one)| one.command == command) else {
-            return;
-        };
-        let output = output.clone();
-        if let Some(pressed) = self.pressed.remove(&output).filter(|_| !is_done)
-            && let Some(room) = self.state.outputs().get(&output)
-        {
-            let playback = Playback {
-                status: pressed.reported,
-                ..room.playback.clone()
-            };
-            self.told(Event::PlaybackChanged { output, playback });
-        }
     }
 
     fn told(&mut self, event: Event) {
         if let Event::VolumeChanged { output, .. } = &event {
-            let is_settled = |turning: &Turning| !turning.held && !turning.busy;
-            if self.turning.get(output).is_some_and(is_settled) {
-                self.turning.remove(output);
-            }
+            self.dials.reported(output);
         }
         let before = self.state.profiles().clone();
         self.state = std::mem::take(&mut self.state).apply(event);
@@ -275,7 +227,7 @@ impl App {
         };
         let shelves = self.shelves_on().into_iter();
         let missing: Vec<_> = shelves
-            .filter(|shelf| self.shelves.open(&viewer, shelf))
+            .filter(|shelf| self.shelves.open(&viewer, shelf, now_ms()))
             .collect();
         let load = |shelf| self.load(&viewer, shelf, 0);
         Task::batch(missing.into_iter().map(load))
@@ -366,42 +318,10 @@ impl App {
         self.followed.is_used |= self.output().is_some_and(|shown| shown.id == output);
         let room = self.state.outputs().get(&output);
         let room = room.map_or("this room", |room| room.name.as_str());
-        let done = match &action {
-            Action::Play { mode, .. } => match mode {
-                PlayMode::Now => None,
-                PlayMode::Next => Some(format!("Plays next in {room}")),
-                PlayMode::Last => Some(format!("Added to the queue in {room}")),
-            },
-            Action::StartSleepTimer { minutes } => {
-                Some(format!("{room} pauses in {minutes} minutes"))
-            }
-            Action::CancelSleepTimer => Some(format!("{room} keeps playing")),
-            _ => None,
-        };
-        self.commands += 1;
-        let id = self.commands;
-        // Shown at once, because a speaker can take seconds to answer.
-        let status = match action {
-            Action::Pause => Some(Status::Paused),
-            Action::Resume => Some(Status::Playing),
-            Action::Play {
-                mode: PlayMode::Now,
-                ..
-            } => Some(Status::Loading),
-            _ => None,
-        };
-        if let Some(status) = status.filter(|_| self.link.can_change()) {
-            if let Some(leader) = self.state.leader(&output) {
-                let before = self.pressed.get(&leader.id);
-                let reported = before.map_or(leader.playback.status, |before| before.reported);
-                let pressed = Pressed {
-                    command: id,
-                    shown: status,
-                    reported,
-                };
-                self.pressed.insert(leader.id.clone(), pressed);
-            }
-            self.expect(&output, |playback| playback.status = status);
+        let done = outcome(&action, room);
+        let (id, shown) = self.presses.press(&self.state, &output, &action, now_ms());
+        if let Some(event) = shown.filter(|_| self.link.can_change()) {
+            self.told(event);
         }
         let command = self.link.clone().execute(output, action);
         Task::perform(command, move |answer| {
@@ -418,35 +338,14 @@ impl App {
     }
 
     fn turn(&mut self, output: &OutputId, value: f32) -> Task<Message> {
-        let before = self.turning.get(output);
-        let turning = Turning {
-            value,
-            sent: before.and_then(|turning| turning.sent),
-            busy: before.is_some_and(|turning| turning.busy),
-            held: true,
-            since: Instant::now(),
-        };
-        self.turning.insert(output.clone(), turning);
-        self.send_volume(output)
+        let volume = self.dials.turn(output, value, now_ms());
+        self.send_volume(output, volume)
     }
 
-    fn let_go(&mut self, output: &OutputId) {
-        if let Some(turning) = self.turning.get_mut(output) {
-            turning.held = false;
-            turning.since = Instant::now();
-        }
-    }
-
-    fn send_volume(&mut self, output: &OutputId) -> Task<Message> {
-        let Some(turning) = self.turning.get_mut(output) else {
+    fn send_volume(&self, output: &OutputId, volume: Option<Volume>) -> Task<Message> {
+        let Some(volume) = volume else {
             return Task::none();
         };
-        let volume = Self::percent(turning.value);
-        if turning.busy || turning.sent == Some(volume) {
-            return Task::none();
-        }
-        turning.busy = true;
-        turning.sent = Some(volume);
         let output = output.clone();
         let action = Action::SetVolume { volume };
         let command = self.link.clone().execute(output.clone(), action);
@@ -456,15 +355,11 @@ impl App {
     }
 
     fn turned(&mut self, output: &OutputId, sent: Result<(), String>) -> Task<Message> {
+        let next = self.dials.answered(output, sent.is_ok());
         if let Err(error) = sent {
-            self.turning.remove(output);
             self.say(error);
-            return Task::none();
         }
-        if let Some(turning) = self.turning.get_mut(output) {
-            turning.busy = false;
-        }
-        self.send_volume(output)
+        self.send_volume(output, next)
     }
 
     fn seek(&mut self, position: f32) {
@@ -490,25 +385,12 @@ impl App {
         self.seek_to(seek.room, position.max(0.0) as u64)
     }
 
-    /// Shows what a command will change in the room that leads `output`, until the speaker tells.
-    fn expect(&mut self, output: &OutputId, change: impl FnOnce(&mut Playback)) {
-        let Some(leader) = self.state.leader(output) else {
-            return;
-        };
-        let now = now_ms();
-        let mut playback = Playback {
-            position_ms: leader.playback.position_at(now),
-            measured_at_ms: now,
-            ..leader.playback.clone()
-        };
-        change(&mut playback);
-        let output = leader.id.clone();
-        self.told(Event::PlaybackChanged { output, playback });
-    }
-
     /// Shows the new position at once: a jump back to the old one looks broken.
     fn seek_to(&mut self, leader: OutputId, position_ms: u64) -> Task<Message> {
-        self.expect(&leader, |playback| playback.position_ms = position_ms);
+        let jump = |playback: &mut Playback| playback.position_ms = position_ms;
+        if let Some(event) = foresee(&self.state, &leader, now_ms(), jump) {
+            self.told(event);
+        }
         self.execute(leader, Action::Seek { position_ms })
     }
 
@@ -650,7 +532,7 @@ impl App {
                 Some(output) => {
                     #[allow(clippy::cast_possible_truncation)] // between 0 and 1
                     let task = self.turn(&output.id, (volume * 100.0) as f32);
-                    self.let_go(&output.id);
+                    self.dials.let_go(&output.id, now_ms());
                     task
                 }
                 None => Task::none(),
@@ -679,9 +561,7 @@ impl App {
 
     fn tick(&mut self) {
         let now = Instant::now();
-        self.turning.retain(|_, turning| {
-            turning.held || turning.busy || now.duration_since(turning.since) < SETTLES
-        });
+        self.dials.tick(now_ms());
         self.toast = self.toast.take().filter(|toast| toast.until > now);
     }
 

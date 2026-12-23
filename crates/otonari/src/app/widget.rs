@@ -327,26 +327,9 @@ pub fn columns(width: f32, min: f32) -> usize {
     (((width + gap::L) / (min + gap::L)).floor() as usize).max(1)
 }
 
-pub fn time(ms: u64) -> String {
-    let seconds = ms / 1000;
-    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        format!("{minutes}:{seconds:02}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn times_are_short() {
-        assert_eq!(time(0), "0:00");
-        assert_eq!(time(171_900), "2:51");
-        assert_eq!(time(3_725_000), "1:02:05");
-    }
 
     #[test]
     fn long_names_end_with_an_ellipsis() {

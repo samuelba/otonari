@@ -10,10 +10,10 @@ mod settings;
 
 use iced::widget::{Column, Row, button, column, container, row, space, stack, svg};
 use iced::{Alignment, Element, Length, Padding};
+use otonari_core::client::Shelf;
 use otonari_design::{breakpoint, radius, space as gap};
 
 use super::icon::Icon;
-use super::shelf::Shelf;
 use super::{App, CONTENT, Message, Page, widget};
 
 type View<'a> = Element<'a, Message>;

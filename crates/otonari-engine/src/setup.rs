@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use otonari_core::api::SonosAccount;
 use otonari_core::{MediaUri, OutputId, ProfileId, Status, Volume};
 use otonari_sonos::{Account, Speaker};
 use otonari_spotify::ClientId;
@@ -10,16 +11,6 @@ use url::Url;
 use crate::EngineError;
 use crate::engine::{Engine, Shared};
 use crate::settings::Person;
-
-/// A Spotify account linked in Sonos. Its token stays in the engine.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SonosAccount {
-    pub serial: u32,
-    /// Titles saved from this account, to recognize it by.
-    pub favorites: Vec<String>,
-    /// Who it seems to belong to, because their library has the same titles.
-    pub suggestion: Option<ProfileId>,
-}
 
 impl Engine {
     /// Everybody has to log in again after a change: a login belongs to one app.

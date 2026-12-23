@@ -2,11 +2,11 @@
 
 use iced::widget::{Column, button, column, container, hover, row, sensor, space, text};
 use iced::{Alignment, Element, Length};
+use otonari_core::client::{List, Shelf, time};
 use otonari_core::{Entry, Item, MediaKind, PlayMode};
 use otonari_design::{radius, space as gap};
 
 use super::super::icon::Icon;
-use super::super::shelf::{List, Shelf};
 use super::super::{App, Message, Page, art, widget};
 use super::View;
 
@@ -107,7 +107,7 @@ impl App {
             let album = widget::shorten(&item.album, width * 0.33, 13.0);
             container(widget::line(album, 13.0, look.muted)).width(Length::FillPortion(2))
         });
-        let duration = item.duration_ms.map(widget::time).unwrap_or_default();
+        let duration = item.duration_ms.map(time).unwrap_or_default();
         let content = row![
             number,
             widget::cover(picture, COVER, false, look),

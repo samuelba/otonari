@@ -19,7 +19,7 @@ use crate::limit::Limits;
 use crate::local::Local;
 use crate::logins::Logins;
 use crate::pace::Pace;
-use crate::settings::Person;
+use crate::settings::{Person, SonosSettings};
 use crate::start::Starts;
 use crate::{EngineError, Settings, Store, connect, sonos};
 
@@ -36,6 +36,8 @@ pub struct Config {
     /// To play on this computer. `None` where nobody listens, such as on a server.
     pub local: Option<otonari_soloist::Config>,
     pub pace: Pace,
+    /// Where the speakers are, instead of what the settings say.
+    pub network: Option<SonosSettings>,
 }
 
 impl Config {
@@ -46,6 +48,7 @@ impl Config {
             sonos: Timing::default(),
             local: None,
             pace: Pace::default(),
+            network: None,
         }
     }
 }
@@ -120,10 +123,11 @@ impl Engine {
             .timeout(PICTURE_TIMEOUT)
             .build()
             .map_err(SpotifyError::from)?;
+        let place = config.network.unwrap_or_else(|| settings.sonos.clone());
         let household = monitor::Config {
-            seeds: settings.sonos.speakers.clone(),
-            event_port: settings.sonos.event_port,
-            event_address: settings.sonos.event_address,
+            seeds: place.speakers,
+            event_port: place.event_port,
+            event_address: place.event_address,
             timing: config.sonos,
         };
         let (changed, changes) = mpsc::unbounded_channel();

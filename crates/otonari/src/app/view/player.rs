@@ -2,6 +2,7 @@
 
 use iced::widget::{button, column, container, row, slider, space};
 use iced::{Alignment, Color, Length, Padding};
+use otonari_core::client::time;
 use otonari_core::{Action, MediaKind, OutputId, Repeat, Status};
 use otonari_design::{radius, space as gap};
 
@@ -117,7 +118,7 @@ impl App {
         let name = output.map_or("Choose a room", |output| output.name.as_str());
         let others = self
             .leader()
-            .map_or(0, |leader| self.group(&leader.id).len() - 1);
+            .map_or(0, |leader| self.state.group(&leader.id).len() - 1);
         let name = if others > 0 {
             format!("{name} + {others}")
         } else {
@@ -223,7 +224,7 @@ impl App {
             .step(1000.0_f32)
             .on_release(Message::Released)
             .style(move |_, status| look.slider(status, look.lamp_text));
-        let time = |ms| widget::line(widget::time(ms), 12.0, look.muted);
+        let time = |ms| widget::line(time(ms), 12.0, look.muted);
         row![
             container(time(position as u64)).align_right(46),
             bar,

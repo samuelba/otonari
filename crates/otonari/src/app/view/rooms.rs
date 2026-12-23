@@ -38,7 +38,7 @@ impl App {
 
     fn windows(&self, width: f32, columns: usize) -> View<'_> {
         let look = self.look;
-        let outputs = self.outputs();
+        let outputs = self.state.by_name();
         if outputs.is_empty() {
             let text = if self.connected {
                 "No speakers yet. Otonari keeps looking for them in your network."
@@ -76,7 +76,7 @@ impl App {
     /// A group of rooms, or one by itself.
     fn window(&self, leader: &OutputId, width: f32) -> View<'_> {
         let look = self.look;
-        let group = self.group(leader);
+        let group = self.state.group(leader);
         let Some(first) = group.first().copied() else {
             return space().into();
         };
@@ -216,7 +216,7 @@ impl App {
     /// Grouping, the sleep timer, and whose music it is.
     fn more_of(&self, leader: &Output, group: &[&Output]) -> View<'_> {
         let look = self.look;
-        let rooms = self.outputs().into_iter();
+        let rooms = self.state.by_name().into_iter();
         let rooms =
             rooms.filter(|room| matches!(room.id, OutputId::Sonos(_)) && room.id != leader.id);
         let members = rooms.map(|room| {
