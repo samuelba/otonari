@@ -1,0 +1,15 @@
+//! Talks to the Spotify Web API for one account at a time. Knows nothing about Sonos: rooms play
+//! through the account linked there, not through this login.
+
+pub mod auth;
+pub mod client;
+pub mod error;
+mod library;
+mod player;
+mod wire;
+
+pub use auth::{ClientId, Endpoints, InvalidClientId, Login, Tokens};
+pub use client::Spotify;
+pub use error::SpotifyError;
+pub use library::{Account, Period};
+pub use player::Start;

@@ -1,6 +1,7 @@
 //! What every part of Otonari agrees on: outputs, profiles, media, commands and state. No I/O, so it
 //! also compiles to WebAssembly.
 
+pub mod catalog;
 pub mod command;
 pub mod media;
 pub mod output;
@@ -9,6 +10,7 @@ pub mod profile;
 pub mod state;
 pub mod volume;
 
+pub use catalog::{Entry, Page, SearchResults};
 pub use command::{Action, Command, InvalidCommand, MediaList, PlayMode};
 pub use media::{MediaKind, MediaUri};
 pub use output::{DeviceId, InvalidOutputId, Output, OutputId};

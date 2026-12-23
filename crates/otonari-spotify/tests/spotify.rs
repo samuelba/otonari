@@ -1,0 +1,560 @@
+//! Runs the client against a fake Spotify that checks tokens and records every request.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::{Form, Request, State};
+use axum::http::{Response, StatusCode};
+use axum::routing::post;
+use otonari_core::{DeviceId, MediaUri, Repeat, Status, Volume};
+use otonari_spotify::{Endpoints, Login, Period, Spotify, SpotifyError, Start, Tokens};
+use serde_json::{Value, json};
+
+const CLIENT: &str = "0123456789abcdef0123456789abcdef";
+const REDIRECT: &str = "http://127.0.0.1:43821/auth/spotify/callback";
+const FRESH: u64 = 99_999_999_999;
+
+#[derive(Debug, Default)]
+struct Fake {
+    /// The only access token that works. Every refresh makes a new one.
+    access: String,
+    refreshes: usize,
+    /// Answers to `/api/token` instead of tokens.
+    token_error: Option<(u16, &'static str)>,
+    token_form: HashMap<String, String>,
+    answers: BTreeMap<&'static str, Value>,
+    /// Sent before anything else, once each: status, `Retry-After` and body.
+    failures: Vec<(u16, u64, Value)>,
+    /// `METHOD path?query body`
+    log: Vec<String>,
+}
+
+type Shared = Arc<Mutex<Fake>>;
+
+fn json_answer(status: u16, body: &Value) -> Response<Body> {
+    Response::builder()
+        .status(status)
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+async fn token(
+    State(fake): State<Shared>,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response<Body> {
+    // Gives requests that need a new token at the same time a chance to ask twice.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut fake = fake.lock().unwrap();
+    fake.token_form = form;
+    if let Some((status, error)) = fake.token_error {
+        return json_answer(status, &json!({"error": error}));
+    }
+    fake.refreshes += 1;
+    fake.access = format!("access-{}", fake.refreshes);
+    let refresh = format!("refresh-{}", fake.refreshes);
+    json_answer(
+        200,
+        &json!({"access_token": fake.access, "token_type": "Bearer", "expires_in": 3600,
+            "refresh_token": refresh}),
+    )
+}
+
+async fn api(State(fake): State<Shared>, request: Request) -> Response<Body> {
+    let (parts, body) = request.into_parts();
+    let body = to_bytes(body, 10_000).await.unwrap();
+    let mut fake = fake.lock().unwrap();
+    let uri = parts.uri.to_string();
+    let line = format!(
+        "{} {uri} {}",
+        parts.method,
+        String::from_utf8(body.to_vec()).unwrap()
+    );
+    fake.log.push(line.trim_end().to_owned());
+    if parts.method != "GET" {
+        assert!(parts.headers.contains_key("content-length"));
+    }
+    if !fake.failures.is_empty() {
+        let (status, wait, body) = fake.failures.remove(0);
+        let mut answer = json_answer(status, &body);
+        answer.headers_mut().insert("Retry-After", wait.into());
+        return answer;
+    }
+    if parts.headers["authorization"] != format!("Bearer {}", fake.access) {
+        return json_answer(
+            401,
+            &json!({"error": {"status": 401, "message": "expired"}}),
+        );
+    }
+    let path = parts.uri.path().trim_start_matches("/v1");
+    match fake.answers.get(path) {
+        Some(answer) => json_answer(200, answer),
+        None if parts.method == "GET" && path != "/me/player" => json_answer(
+            404,
+            &json!({"error": {"status": 404, "message": "Not found"}}),
+        ),
+        None => Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .body(Body::empty())
+            .unwrap(),
+    }
+}
+
+async fn serve() -> (Endpoints, Shared) {
+    let fake = Shared::new(Mutex::new(Fake {
+        access: "access-0".into(),
+        ..Fake::default()
+    }));
+    let app = Router::new()
+        .route("/api/token", post(token))
+        .fallback(api)
+        .with_state(fake.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let endpoints = Endpoints {
+        accounts: format!("http://{address}"),
+        api: format!("http://{address}/v1"),
+    };
+    (endpoints, fake)
+}
+
+fn tokens(access: &str, access_until: u64) -> Tokens {
+    let stored = json!({"access": access, "refresh": "refresh-0", "access_until": access_until,
+        "authorized_at": 1_000});
+    serde_json::from_value(stored).unwrap()
+}
+
+async fn start_with(tokens: Tokens) -> (Spotify, Shared) {
+    let (endpoints, fake) = serve().await;
+    let client = CLIENT.parse().unwrap();
+    let spotify = Spotify::new(reqwest::Client::new(), endpoints, client, tokens);
+    (spotify, fake)
+}
+
+async fn start(answers: &[(&'static str, Value)]) -> (Spotify, Shared) {
+    let (spotify, fake) = start_with(tokens("access-0", FRESH)).await;
+    fake.lock().unwrap().answers = answers.iter().cloned().collect();
+    (spotify, fake)
+}
+
+fn log(fake: &Shared) -> Vec<String> {
+    fake.lock().unwrap().log.clone()
+}
+
+/// A valid ID made of one letter.
+fn id(letter: char) -> String {
+    letter.to_string().repeat(22)
+}
+
+fn uri(kind: &str, letter: char) -> MediaUri {
+    format!("spotify:{kind}:{}", id(letter)).parse().unwrap()
+}
+
+fn track(letter: char) -> Value {
+    json!({
+        "uri": uri("track", letter), "name": format!("Track {letter}"), "duration_ms": 180_000,
+        "artists": [{"name": "One"}, {"name": "Two"}],
+        "album": {"name": "Album", "images": [
+            {"url": "large", "width": 640}, {"url": "medium", "width": 300},
+            {"url": "small", "width": 64}]},
+    })
+}
+
+fn local_file() -> Value {
+    json!({"uri": "spotify:local:a:b:c:1", "name": "Mine", "duration_ms": 1, "artists": [],
+        "album": {"name": "", "images": []}})
+}
+
+fn me() -> (&'static str, Value) {
+    ("/me", json!({"id": "someone", "display_name": "Someone"}))
+}
+
+#[tokio::test]
+async fn a_login_ends_with_tokens() {
+    let (endpoints, fake) = serve().await;
+    let login = Login::new(CLIENT.parse().unwrap(), REDIRECT);
+    let url = login.url(&endpoints).unwrap();
+    let query = format!("code=the%2Bcode&state={}", login.state());
+    let http = reqwest::Client::new();
+    let tokens = login.finish(&http, &endpoints, &query).await.unwrap();
+    let form = fake.lock().unwrap().token_form.clone();
+    assert_eq!(form["grant_type"], "authorization_code");
+    assert_eq!(form["code"], "the+code");
+    assert_eq!(form["redirect_uri"], REDIRECT);
+    assert!(form["code_verifier"].len() >= 43);
+    assert!(!url.as_str().contains(&form["code_verifier"]));
+    let stored = serde_json::to_value(&tokens).unwrap();
+    assert_eq!(stored["access"], "access-1");
+    assert_eq!(stored["refresh"], "refresh-1");
+}
+
+#[tokio::test]
+async fn a_login_by_someone_else_is_refused() {
+    let (endpoints, fake) = serve().await;
+    let http = reqwest::Client::new();
+    for query in ["code=x", "code=x&state=guess", ""] {
+        let login = Login::new(CLIENT.parse().unwrap(), REDIRECT);
+        let error = login.finish(&http, &endpoints, query).await.unwrap_err();
+        assert!(matches!(error, SpotifyError::WrongLogin));
+    }
+    let login = Login::new(CLIENT.parse().unwrap(), REDIRECT);
+    let query = format!("error=access_denied&state={}", login.state());
+    let error = login.finish(&http, &endpoints, &query).await.unwrap_err();
+    assert!(matches!(error, SpotifyError::LoginRefused(reason) if reason == "access_denied"));
+    assert_eq!(fake.lock().unwrap().refreshes, 0, "Spotify was not asked");
+}
+
+#[tokio::test]
+async fn requests_at_once_share_one_refresh() {
+    let (spotify, fake) = start_with(tokens("access-0", 0)).await;
+    fake.lock().unwrap().answers = [me()].into();
+    let mut stored = spotify.tokens();
+    stored.mark_unchanged();
+    let (a, b, c) = tokio::join!(spotify.account(), spotify.account(), spotify.account());
+    assert_eq!(a.unwrap().id, "someone");
+    b.unwrap();
+    c.unwrap();
+    assert_eq!(fake.lock().unwrap().refreshes, 1);
+    assert_eq!(
+        fake.lock().unwrap().token_form["refresh_token"],
+        "refresh-0"
+    );
+    assert!(
+        stored.has_changed().unwrap(),
+        "the new login must be stored"
+    );
+    let new = serde_json::to_value(&*stored.borrow()).unwrap();
+    assert_eq!(new["refresh"], "refresh-1");
+    assert_eq!(new["authorized_at"], 1_000, "refreshing does not extend it");
+}
+
+#[tokio::test]
+async fn a_rejected_token_is_replaced_once() {
+    let (spotify, fake) = start_with(tokens("revoked", FRESH)).await;
+    fake.lock().unwrap().answers = [me()].into();
+    spotify.account().await.unwrap();
+    assert_eq!(fake.lock().unwrap().refreshes, 1);
+
+    let refused = || (401, 0, json!({}));
+    fake.lock().unwrap().failures = vec![refused(), refused(), refused()];
+    let error = spotify.account().await.unwrap_err();
+    assert!(
+        matches!(error, SpotifyError::Refused { status: 401, .. }),
+        "the login itself still works"
+    );
+    assert_eq!(fake.lock().unwrap().refreshes, 2);
+}
+
+#[tokio::test]
+async fn a_request_that_is_given_up_does_not_lose_the_login() {
+    let (spotify, fake) = start_with(tokens("access-0", 0)).await;
+    let mut stored = spotify.tokens();
+    let hurried = tokio::time::timeout(Duration::from_millis(10), spotify.account());
+    assert!(hurried.await.is_err());
+    tokio::time::timeout(Duration::from_secs(5), stored.changed())
+        .await
+        .expect("the new login was lost")
+        .unwrap();
+    let new = serde_json::to_value(&*stored.borrow()).unwrap();
+    assert_eq!(new["refresh"], "refresh-1");
+    assert_eq!(fake.lock().unwrap().refreshes, 1);
+}
+
+#[tokio::test]
+async fn only_spotify_ends_a_login() {
+    let (spotify, fake) = start_with(tokens("access-0", 0)).await;
+    fake.lock().unwrap().token_error = Some((503, "down"));
+    let error = spotify.account().await.unwrap_err();
+    assert!(matches!(error, SpotifyError::Refused { status: 503, .. }));
+    fake.lock().unwrap().token_error = Some((400, "invalid_grant"));
+    let error = spotify.account().await.unwrap_err();
+    assert!(matches!(error, SpotifyError::LoginExpired));
+}
+
+#[tokio::test]
+async fn short_waits_are_waited_out() {
+    let (spotify, fake) = start(&[me()]).await;
+    fake.lock().unwrap().failures = vec![(429, 0, json!({})), (429, 0, json!({}))];
+    spotify.account().await.unwrap();
+    assert_eq!(log(&fake).len(), 3);
+}
+
+#[tokio::test]
+async fn a_used_up_allowance_is_left_alone() {
+    let (spotify, fake) = start(&[me()]).await;
+    let quota = json!({"error": {"status": 429, "message": "", "reason": "QUOTA_EXCEEDED"}});
+    fake.lock().unwrap().failures = vec![(429, 60, quota)];
+    for _ in 0..3 {
+        let error = spotify.account().await.unwrap_err();
+        assert!(matches!(error, SpotifyError::QuotaExceeded(wait) if wait.as_secs() >= 59));
+    }
+    assert_eq!(log(&fake).len(), 1);
+}
+
+#[tokio::test]
+async fn a_long_pause_is_not_cut_short_and_a_short_one_is_shared() {
+    let (spotify, fake) = start(&[me()]).await;
+    let quota = json!({"error": {"reason": "QUOTA_EXCEEDED"}});
+    fake.lock().unwrap().failures = vec![(429, 60, quota), (429, 1, json!({}))];
+    let (one, two) = tokio::join!(spotify.account(), spotify.account());
+    for error in [one.unwrap_err(), two.unwrap_err()] {
+        assert!(matches!(error, SpotifyError::QuotaExceeded(_)));
+    }
+    assert_eq!(log(&fake).len(), 2);
+
+    let (spotify, fake) = start(&[me()]).await;
+    fake.lock().unwrap().failures = vec![(429, 1, json!({}))];
+    let later = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let asked = log(&fake).len();
+        let start = std::time::Instant::now();
+        spotify.account().await.unwrap();
+        (asked, start.elapsed())
+    };
+    let (first, (asked, waited)) = tokio::join!(spotify.account(), later);
+    first.unwrap();
+    assert_eq!(asked, 1);
+    assert!(waited > Duration::from_millis(500), "{waited:?}");
+}
+
+#[tokio::test]
+async fn search_skips_what_cannot_be_used() {
+    let playlist = json!({"uri": uri("playlist", 'p'), "name": "Mix", "images": null,
+        "owner": {"display_name": "Owner"}});
+    let artist = json!({"uri": uri("artist", 'r'), "name": "Artist",
+        "images": [{"url": "only", "width": null}]});
+    let album = json!({"uri": uri("album", 'l'), "name": "Album", "artists": [{"name": "One"}]});
+    let found = json!({
+        "tracks": {"items": [track('a'), {"broken": true}]}, "albums": {"items": [album]},
+        "artists": {"items": [artist]}, "playlists": {"items": [null, playlist]},
+    });
+    let (spotify, fake) = start(&[("/search", found)]).await;
+    let results = spotify.search("good night & more", 10).await.unwrap();
+    assert_eq!(results.tracks.len(), 1);
+    assert_eq!(results.tracks[0].artist, "One, Two");
+    assert_eq!(results.tracks[0].art_url.as_deref(), Some("medium"));
+    assert_eq!(results.albums[0].subtitle, "One");
+    assert_eq!(results.artists[0].art_url.as_deref(), Some("only"));
+    assert_eq!(results.playlists[0].subtitle, "Owner");
+    assert_eq!(
+        log(&fake),
+        [
+            "GET /v1/search?q=good+night+%26+more&type=track%2Calbum%2Cartist%2Cplaylist\
+          &limit=10&offset=10"
+        ]
+    );
+    assert_eq!(spotify.search("  ", 0).await.unwrap().tracks, []);
+    assert_eq!(log(&fake).len(), 1, "nothing to search for");
+}
+
+#[tokio::test]
+async fn lists_continue_after_skipped_entries() {
+    let rows = json!({"offset": 50, "next": "https://more", "items": [
+        {"track": track('a')}, {"track": local_file()}, {"track": null}]});
+    let last = json!({"offset": 100, "next": null, "items": [
+        {"item": track('b'), "track": track('b')}, {"item": track('c'), "track": true}]});
+    let path = "/playlists/pppppppppppppppppppppp/items";
+    let (spotify, _) = start(&[("/me/tracks", rows), (path, last)]).await;
+    let liked = spotify.liked_tracks(50).await.unwrap();
+    assert_eq!(liked.items.len(), 1);
+    assert_eq!(liked.next, Some(53));
+    let tracks = spotify.tracks(&uri("playlist", 'p'), 100).await.unwrap();
+    assert_eq!(tracks.items[0].uri, Some(uri("track", 'b')));
+    assert_eq!(tracks.items.len(), 2);
+    assert_eq!(tracks.next, None);
+}
+
+#[tokio::test]
+async fn album_tracks_know_their_album() {
+    let album = json!({"uri": uri("album", 'l'), "name": "The Album",
+        "images": [{"url": "cover", "width": 300}], "artists": []});
+    let mut bare = track('a');
+    bare.as_object_mut().unwrap().remove("album");
+    let (spotify, _) = start(&[
+        ("/albums/llllllllllllllllllllll", album),
+        (
+            "/albums/llllllllllllllllllllll/tracks",
+            json!({"items": [bare]}),
+        ),
+    ])
+    .await;
+    let tracks = spotify.tracks(&uri("album", 'l'), 0).await.unwrap();
+    assert_eq!(tracks.items[0].album, "The Album");
+    assert_eq!(tracks.items[0].art_url.as_deref(), Some("cover"));
+    assert!(matches!(
+        spotify.tracks(&uri("artist", 'r'), 0).await,
+        Err(SpotifyError::Unsupported(_))
+    ));
+}
+
+#[tokio::test]
+async fn the_library_is_read() {
+    let album = json!({"uri": uri("album", 'l'), "name": "Saved", "artists": []});
+    let artist = json!({"uri": uri("artist", 'r'), "name": "Top"});
+    let list = |item: Value| json!({"items": [item]});
+    let (spotify, fake) = start(&[
+        ("/me/albums", list(json!({"album": album}))),
+        (
+            "/me/playlists",
+            list(json!({"uri": uri("playlist", 'p'), "name": "P"})),
+        ),
+        (
+            "/me/player/recently-played",
+            list(json!({"track": track('a')})),
+        ),
+        ("/me/top/tracks", list(track('b'))),
+        ("/me/top/artists", list(artist)),
+        ("/artists/rrrrrrrrrrrrrrrrrrrrrr/albums", list(album)),
+    ])
+    .await;
+    assert_eq!(
+        spotify.saved_albums(0).await.unwrap().items[0].title,
+        "Saved"
+    );
+    assert_eq!(spotify.playlists(0).await.unwrap().items[0].title, "P");
+    assert_eq!(spotify.recent_tracks().await.unwrap()[0].title, "Track a");
+    let top = spotify.top_tracks(Period::Weeks).await.unwrap();
+    assert_eq!(top[0].title, "Track b");
+    let artists = spotify.top_artists(Period::Year).await.unwrap();
+    assert_eq!(artists[0].title, "Top");
+    let albums = spotify.artist_albums(&uri("artist", 'r'), 0).await.unwrap();
+    assert_eq!(albums.items.len(), 1);
+    assert!(log(&fake)[3].contains("time_range=short_term"));
+    assert!(log(&fake)[4].contains("time_range=long_term"));
+}
+
+#[tokio::test]
+async fn saving_goes_in_batches() {
+    let answers = json!(vec![true; 40]);
+    let (spotify, fake) = start(&[("/me/library/contains", answers)]).await;
+    let media = vec![uri("track", 'a'); 80];
+    assert_eq!(spotify.are_saved(&media).await.unwrap(), [true; 80]);
+    spotify.set_saved(&media[..41], true).await.unwrap();
+    spotify.set_saved(&media[..1], false).await.unwrap();
+    let log = log(&fake);
+    assert_eq!(log.len(), 5);
+    assert_eq!(log[2].matches("track").count(), 40);
+    let one = format!("/v1/me/library?uris=spotify%3Atrack%3A{}", id('a'));
+    assert_eq!(log[3], format!("PUT {one}"));
+    assert_eq!(log[4], format!("DELETE {one}"));
+    let error = spotify.are_saved(&media[..3]).await.unwrap_err();
+    assert!(matches!(error, SpotifyError::Unexpected(_)));
+}
+
+#[tokio::test]
+async fn new_playlists_are_private() {
+    let playlist = uri("playlist", 'p');
+    let (spotify, fake) = start(&[("/me/playlists", json!({"uri": playlist}))]).await;
+    let made = spotify.create_playlist("Night", &[uri("track", 'a')]).await;
+    assert_eq!(made.unwrap(), playlist);
+    let log = log(&fake);
+    assert_eq!(
+        log[0],
+        r#"POST /v1/me/playlists {"name":"Night","public":false}"#
+    );
+    assert!(log[1].starts_with("POST /v1/playlists/pppppppppppppppppppppp/items {\"uris\":["));
+    let album = uri("album", 'l');
+    assert!(spotify.add_to_playlist(&album, &[]).await.is_err());
+}
+
+#[tokio::test]
+async fn devices_that_cannot_be_controlled_are_left_out() {
+    let devices = json!({"devices": [
+        {"id": "abc", "name": "Phone", "is_restricted": false, "volume_percent": 40},
+        {"id": "def", "name": "Car", "is_restricted": true, "volume_percent": 40},
+        {"id": null, "name": "Ghost", "is_restricted": false, "volume_percent": null}]});
+    let (spotify, _) = start(&[("/me/player/devices", devices)]).await;
+    let devices = spotify.devices().await.unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].id.to_string(), "connect:abc");
+    assert_eq!(devices[0].volume, Volume::new(40));
+}
+
+#[tokio::test]
+async fn playback_is_understood() {
+    let (spotify, fake) = start(&[]).await;
+    assert_eq!(spotify.playing().await.unwrap(), None);
+    let device = json!({"id": "abc", "name": "Phone", "volume_percent": 40});
+    let playing = json!({"device": device, "is_playing": true, "progress_ms": 5_000,
+        "shuffle_state": true, "repeat_state": "context", "item": track('a')});
+    fake.lock().unwrap().answers = [("/me/player", playing)].into();
+    let output = spotify.playing().await.unwrap().unwrap();
+    assert_eq!(output.name, "Phone");
+    assert_eq!(output.playback.status, Status::Playing);
+    assert_eq!(output.playback.repeat, Repeat::All);
+    assert!(output.playback.shuffle);
+    assert_eq!(output.playback.position_ms, 5_000);
+    assert_eq!(output.playback.item.unwrap().title, "Track a");
+
+    let episode = json!({"uri": uri("episode", 'e'), "name": "Talk", "duration_ms": 1_000,
+        "show": {"name": "The Show", "images": []}});
+    let paused = json!({"device": device, "is_playing": false, "item": episode});
+    fake.lock().unwrap().answers = [("/me/player", paused)].into();
+    let output = spotify.playing().await.unwrap().unwrap();
+    assert_eq!(output.playback.status, Status::Paused);
+    assert_eq!(output.playback.item.unwrap().album, "The Show");
+}
+
+#[tokio::test]
+async fn every_control_names_its_device() {
+    let (spotify, fake) = start(&[]).await;
+    let device: DeviceId = "abc".parse().unwrap();
+    let (track, album) = (uri("track", 'a'), uri("album", 'l'));
+    spotify
+        .start(&device, Start::Collection(&album))
+        .await
+        .unwrap();
+    spotify
+        .start(&device, Start::Tracks(std::slice::from_ref(&track)))
+        .await
+        .unwrap();
+    spotify.enqueue(&device, &track).await.unwrap();
+    spotify.resume(&device).await.unwrap();
+    spotify.pause(&device).await.unwrap();
+    spotify.next(&device).await.unwrap();
+    spotify.previous(&device).await.unwrap();
+    spotify.seek(&device, 5_000).await.unwrap();
+    spotify.set_volume(&device, Volume::new(20)).await.unwrap();
+    spotify.set_shuffle(&device, true).await.unwrap();
+    spotify.set_repeat(&device, Repeat::One).await.unwrap();
+    spotify.transfer(&device, false).await.unwrap();
+    let (a, l) = (id('a'), id('l'));
+    assert_eq!(
+        log(&fake),
+        [
+            format!(
+                "PUT /v1/me/player/play?device_id=abc {{\"context_uri\":\"spotify:album:{l}\"}}"
+            ),
+            format!("PUT /v1/me/player/play?device_id=abc {{\"uris\":[\"spotify:track:{a}\"]}}"),
+            format!("POST /v1/me/player/queue?device_id=abc&uri=spotify%3Atrack%3A{a}"),
+            "PUT /v1/me/player/play?device_id=abc".into(),
+            "PUT /v1/me/player/pause?device_id=abc".into(),
+            "POST /v1/me/player/next?device_id=abc".into(),
+            "POST /v1/me/player/previous?device_id=abc".into(),
+            "PUT /v1/me/player/seek?device_id=abc&position_ms=5000".into(),
+            "PUT /v1/me/player/volume?device_id=abc&volume_percent=20".into(),
+            "PUT /v1/me/player/shuffle?device_id=abc&state=true".into(),
+            "PUT /v1/me/player/repeat?device_id=abc&state=track".into(),
+            "PUT /v1/me/player {\"device_ids\":[\"abc\"],\"play\":false}".into(),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn impossible_starts_are_refused_here() {
+    let (spotify, fake) = start(&[]).await;
+    let device: DeviceId = "abc".parse().unwrap();
+    let (track, album) = (uri("track", 'a'), uri("album", 'l'));
+    assert!(spotify.enqueue(&device, &album).await.is_err());
+    for start in [
+        Start::Collection(&track),
+        Start::Tracks(std::slice::from_ref(&album)),
+    ] {
+        let error = spotify.start(&device, start).await.unwrap_err();
+        assert!(matches!(error, SpotifyError::Unsupported(_)));
+    }
+    assert!(log(&fake).is_empty());
+}

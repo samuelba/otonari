@@ -1,0 +1,29 @@
+[package]
+name = "otonari-spotify"
+description = "Logs in to Spotify, searches it, reads libraries and controls Connect devices"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+base64 = "0.23"
+getrandom.workspace = true
+otonari-core.workspace = true
+reqwest = { workspace = true, features = ["form", "json", "query", "rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url = "2"
+
+[dev-dependencies]
+axum = { workspace = true, features = ["form", "json", "query"] }
+
+[lints]
+workspace = true

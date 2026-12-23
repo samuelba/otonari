@@ -11,7 +11,7 @@ publish = false
 
 [dependencies]
 axum.workspace = true
-getrandom = "0.4"
+getrandom.workspace = true
 otonari-core.workspace = true
 reqwest.workspace = true
 roxmltree = "0.21"
