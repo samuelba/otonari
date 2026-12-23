@@ -87,6 +87,17 @@ impl Command {
     }
 }
 
+/// An album or a playlist that `media` is the end of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Within {
+    pub of: MediaUri,
+    /// How many of its tracks come before.
+    pub position: u32,
+    /// How many tracks it has altogether.
+    pub length: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayMode {
@@ -107,6 +118,9 @@ pub enum Action {
         profile: Option<ProfileId>,
         #[serde(default)]
         mode: PlayMode,
+        /// Where `media` comes from. Sonos gets the whole list then if that is faster.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        within: Option<Within>,
     },
     Resume,
     Pause,
@@ -168,7 +182,7 @@ mod tests {
         assert_eq!(command.output().to_string(), "sonos:RINCON_1");
         assert!(matches!(
             command.action(),
-            Action::Play { profile: None, mode: PlayMode::Now, media } if media.as_slice().len() == 1
+            Action::Play { profile: None, mode: PlayMode::Now, media, within: None } if media.as_slice().len() == 1
         ));
     }
 
@@ -176,6 +190,10 @@ mod tests {
     fn every_action_round_trips() {
         for action in [
             &format!(r#"{{"type":"play","media":["{TRACK}"],"profile":"kids","mode":"next"}}"#),
+            &format!(
+                r#"{{"type":"play","media":["{TRACK}"],"profile":null,"mode":"now",
+                    "within":{{"of":"{TRACK}","position":4,"length":9}}}}"#
+            ),
             r#"{"type":"resume"}"#,
             r#"{"type":"pause"}"#,
             r#"{"type":"next"}"#,

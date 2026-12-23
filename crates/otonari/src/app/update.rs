@@ -6,22 +6,19 @@ use iced::keyboard::{self, Key, key::Named};
 use iced::widget::operation;
 use iced::{Task, window};
 use otonari_core::{
-    Action, Answer, Event, MediaKind, MediaList, MediaUri, OutputId, PlayMode, Playback, Profile,
-    ProfileId, Query, Status,
+    Action, Answer, Event, MediaKind, MediaUri, OutputId, PlayMode, Playback, Profile, ProfileId,
+    Query, Status,
 };
 
 use super::art::{self, Key as CoverKey};
 use super::shelf::Shelf;
 use super::style::Look;
-use super::{App, CONTENT, Message, Page, Place, Pressed, SEARCH, Seek, Turning, now_ms};
+use super::{App, CONTENT, Message, Page, Pressed, SEARCH, Seek, Turning, now_ms};
 use crate::desktop::mpris::{Control, Shown};
-use crate::link::Link;
 
 const TYPING: Duration = Duration::from_millis(300);
 /// How long a volume that was let go is shown while the speaker has not reported it.
 const SETTLES: Duration = Duration::from_millis(1500);
-/// Enough to listen to for most of a day.
-const PLAYS_AT_MOST: usize = 200;
 const HISTORY: usize = 50;
 pub const HOME: [Shelf; 4] = [
     Shelf::Recent,
@@ -29,6 +26,8 @@ pub const HOME: [Shelf; 4] = [
     Shelf::TopTracks,
     Shelf::TopArtists,
 ];
+
+mod play;
 
 impl App {
     pub(super) fn update(&mut self, message: Message) -> Task<Message> {
@@ -93,17 +92,10 @@ impl App {
             Message::Found(generation, answer) => self.found(generation, answer),
             Message::Play(media, mode) => return self.play(media, mode),
             Message::PlayAll(shelf) => return self.play_all(shelf),
-            Message::PlayFrom(shelf, start) => {
-                let tracks = self
-                    .shelf(&shelf)
-                    .map(|list| list.tracks.iter().skip(start));
-                let tracks = tracks.into_iter().flatten();
-                let media = tracks.filter_map(|item| item.uri.clone()).collect();
-                return self.play(media, PlayMode::Now);
-            }
+            Message::PlayFrom(shelf, start) => return self.play_from(shelf, start),
             Message::Gathered(wish, place, media) => match media {
                 _ if wish != self.wish => {}
-                Ok(media) => return self.play_in(place, media, PlayMode::Now),
+                Ok(media) => return self.play_in(place, media, None, PlayMode::Now),
                 Err(error) => self.say(error),
             },
             Message::PlayPause => return self.play_pause(),
@@ -348,50 +340,6 @@ impl App {
             Ok(_) => {}
             Err(error) => self.search.error = Some(error),
         }
-    }
-
-    fn play(&mut self, media: Vec<MediaUri>, mode: PlayMode) -> Task<Message> {
-        match self.place() {
-            Some(place) => self.play_in(place, media, mode),
-            None => self.ask_for_a_room(),
-        }
-    }
-
-    fn play_in(&mut self, place: Place, mut media: Vec<MediaUri>, mode: PlayMode) -> Task<Message> {
-        if mode == PlayMode::Now {
-            self.wish += 1;
-        }
-        media.truncate(PLAYS_AT_MOST);
-        let Ok(media) = MediaList::try_from(media) else {
-            self.say("There is nothing to play here");
-            return Task::none();
-        };
-        let play = Action::Play {
-            media,
-            profile: place.profile,
-            mode,
-        };
-        self.execute(place.output, play)
-    }
-
-    fn play_all(&mut self, shelf: Shelf) -> Task<Message> {
-        if let Shelf::Tracks(whole) = shelf {
-            return self.play(vec![whole], PlayMode::Now);
-        }
-        let Some(place) = self.place() else {
-            return self.ask_for_a_room();
-        };
-        let Some((viewer, list)) = self.viewer().zip(self.shelf(&shelf)) else {
-            return Task::none();
-        };
-        let known = list.tracks.iter().filter_map(|item| item.uri.clone());
-        let (known, next) = (known.collect(), list.next);
-        let gathered = gather(self.link.clone(), viewer.clone(), shelf, known, next);
-        self.wish += 1;
-        let wish = self.wish;
-        Task::perform(gathered, move |media| {
-            Message::Gathered(wish, place.clone(), media)
-        })
     }
 
     fn play_pause(&mut self) -> Task<Message> {
@@ -754,31 +702,6 @@ impl App {
 fn login(profile: &Profile) -> Option<u64> {
     let since = profile.login_until.unwrap_or_default();
     profile.has_spotify.then_some(since)
-}
-
-/// `known` and what follows it, until there is enough to play.
-async fn gather(
-    link: Link,
-    viewer: ProfileId,
-    shelf: Shelf,
-    known: Vec<MediaUri>,
-    next: Option<u32>,
-) -> Result<Vec<MediaUri>, String> {
-    let (mut media, mut next) = (known, next);
-    while let Some(offset) = next.filter(|_| media.len() < PLAYS_AT_MOST) {
-        let answer = link.clone().ask(viewer.clone(), shelf.query(offset)).await;
-        match answer {
-            Ok(Answer::Tracks(page)) => {
-                media.extend(page.items.into_iter().filter_map(|item| item.uri));
-                next = page.next;
-            }
-            // What is known already is better than silence.
-            Err(_) if !media.is_empty() => break,
-            Err(error) => return Err(error),
-            Ok(_) => break,
-        }
-    }
-    Ok(media)
 }
 
 #[cfg(test)]

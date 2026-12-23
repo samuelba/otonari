@@ -2,10 +2,10 @@
 //! could overtake the command that starts the music, and the music would start after it.
 
 use std::collections::BTreeMap;
-use std::future::pending;
 use std::sync::{Arc, Mutex};
 
 use otonari_core::OutputId;
+use otonari_sonos::Cue;
 use tokio::sync::watch;
 
 use crate::engine::lock;
@@ -15,8 +15,12 @@ use crate::engine::lock;
 pub struct Starts {
     preparing: Mutex<BTreeMap<OutputId, Preparing>>,
     /// How often other music was chosen.
-    turns: Mutex<BTreeMap<OutputId, watch::Sender<u64>>>,
+    turns: Turns,
+    /// How often other music was put into the queue.
+    lists: Turns,
 }
+
+type Turns = Mutex<BTreeMap<OutputId, watch::Sender<u64>>>;
 
 #[derive(Debug, Default)]
 struct Preparing {
@@ -31,7 +35,7 @@ pub struct Start {
     output: OutputId,
 }
 
-/// Lasts until somebody chooses other music for the same output.
+/// Lasts until the next one for the same output, or until the engine closes.
 #[derive(Debug, Clone)]
 pub struct Turn {
     mine: u64,
@@ -40,30 +44,46 @@ pub struct Turn {
 
 impl Turn {
     pub fn is_over(&self) -> bool {
-        *self.latest.borrow() != self.mine
+        self.latest.has_changed().is_err() || *self.latest.borrow() != self.mine
     }
 
     pub async fn over(&self) {
-        let mut latest = self.latest.clone();
-        if latest
+        // Fails when the engine is gone.
+        let _ = self
+            .latest
+            .clone()
             .wait_for(|latest| *latest != self.mine)
-            .await
-            .is_err()
-        {
-            pending::<()>().await;
-        }
+            .await;
     }
+}
+
+impl Cue for Turn {
+    fn is_wanted(&self) -> bool {
+        !self.is_over()
+    }
+
+    fn is_replaced(&self) -> bool {
+        self.is_over()
+    }
+
+    fn started(&mut self) {}
 }
 
 impl Starts {
     /// Ends the turn of whatever was chosen for `output` before.
     pub fn take_turn(&self, output: &OutputId) -> Turn {
-        let mut turns = lock(&self.turns);
-        let turn = turns.entry(output.clone()).or_default();
-        turn.send_modify(|latest| *latest += 1);
-        let latest = turn.subscribe();
-        let mine = *latest.borrow();
-        Turn { mine, latest }
+        take(&self.turns, output)
+    }
+
+    /// Ends the turn of the list that was in the queue of `output` before. Until then it may go on
+    /// growing, because what was chosen instead may turn out not to play.
+    pub fn take_queue(&self, output: &OutputId) -> Turn {
+        take(&self.lists, output)
+    }
+
+    pub fn end_all_turns(&self) {
+        lock(&self.turns).clear();
+        lock(&self.lists).clear();
     }
 
     /// Whoever starts music later wants it, whatever was paused before.
@@ -86,6 +106,15 @@ impl Starts {
             .map(|preparing| preparing.is_paused = true)
             .is_some()
     }
+}
+
+fn take(turns: &Turns, output: &OutputId) -> Turn {
+    let mut turns = lock(turns);
+    let turn = turns.entry(output.clone()).or_default();
+    turn.send_modify(|latest| *latest += 1);
+    let latest = turn.subscribe();
+    let mine = *latest.borrow();
+    Turn { mine, latest }
 }
 
 impl Start {
@@ -151,5 +180,8 @@ mod tests {
         assert!(!first.is_over());
         let (second, ()) = tokio::join!(async { starts.take_turn(&office) }, first.over());
         assert!(first.is_over() && !second.is_over() && !elsewhere.is_over());
+        starts.end_all_turns();
+        second.over().await;
+        assert!(second.is_over() && elsewhere.is_over());
     }
 }

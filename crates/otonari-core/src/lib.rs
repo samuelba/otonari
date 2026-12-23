@@ -12,7 +12,7 @@ pub mod state;
 pub mod volume;
 
 pub use catalog::{Answer, Entry, Page, Query, Queue, SearchResults};
-pub use command::{Action, Command, InvalidCommand, MediaList, PlayMode};
+pub use command::{Action, Command, InvalidCommand, MediaList, PlayMode, Within};
 pub use local::{LocalPlayer, LocalStage};
 pub use media::{MediaKind, MediaUri};
 pub use output::{DeviceId, InvalidOutputId, Output, OutputId};

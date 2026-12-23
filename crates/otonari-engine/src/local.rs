@@ -270,6 +270,7 @@ impl Shared {
                 media,
                 profile,
                 mode: PlayMode::Now,
+                ..
             } => {
                 let preparing = self.starts.begin(&OutputId::Local);
                 let player = self.player_here(&view, profile.as_ref()).await?;

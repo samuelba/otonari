@@ -25,6 +25,7 @@ fn play(media: &[String], who: &str) -> Action {
         media: media.try_into().unwrap(),
         profile: Some(profile(who)),
         mode: PlayMode::Now,
+        within: None,
     }
 }
 
@@ -70,18 +71,16 @@ async fn every_command_shows_without_an_event() {
 #[tokio::test]
 async fn music_shows_before_the_whole_list_is_added() {
     let home = quiet().await;
-    slow(&home, "RINCON_OFFICE", "AddMultipleURIsToQueue", A_WHILE);
-    let tracks = [uri("track", 'a'), uri("track", 'b')];
-    let whole = home.execute(OFFICE, play(&tracks, "sam"));
-    let shows = home.until(|state| {
+    slow(&home, "RINCON_OFFICE", "AddMultipleURIsToQueue", MEANWHILE);
+    let list = vec![uri("track", 'a'); 7];
+    home.execute(OFFICE, play(&list, "sam")).await.unwrap();
+    home.until(|state| {
         let office = &state.outputs()[&output(OFFICE)];
         office.playback.status == Status::Playing
-    });
-    tokio::select! {
-        biased;
-        () = shows => {}
-        done = whole => panic!("only shown after {done:?}"),
-    }
+    })
+    .await;
+    assert_eq!(plays(&home).1, "aaaaa");
+    until_queued(&home, "aaaaaaa").await;
 }
 
 #[tokio::test]
@@ -169,7 +168,75 @@ async fn a_song_does_not_wait_for_a_long_list() {
         let (list, took) = tokio::join!(home.execute(OFFICE, play(&list, "sam")), song);
         list.unwrap();
         assert!(took < Duration::from_millis(600), "{took:?}");
-        assert_eq!(plays(&home), (true, "b".into()));
+        tokio::time::sleep(A_WHILE).await;
+        assert_eq!(plays(&home), (true, "b".into()), "the list is forgotten");
+    }
+}
+
+async fn until_queued(home: &Home, letters: &str) {
+    let grows = async {
+        while plays(home).1 != letters {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let grows = tokio::time::timeout(Duration::from_secs(5), grows).await;
+    assert!(grows.is_ok(), "{:?} instead of {letters}", plays(home));
+}
+
+#[tokio::test]
+async fn a_long_list_grows_while_it_plays_until_the_engine_closes() {
+    let home = quiet().await;
+    let list: Vec<_> = ('a'..='j').map(|letter| uri("track", letter)).collect();
+    home.execute(OFFICE, play(&list, "sam")).await.unwrap();
+    assert_eq!(plays(&home), (true, "abcde".into()));
+    until_queued(&home, "abcdefghij").await;
+    assert_eq!(
+        home.log(),
+        ["RINCON_OFFICE plays from 3"],
+        "without a break"
+    );
+    home.execute(OFFICE, play(&list, "sam")).await.unwrap();
+    home.engine.close().await;
+    tokio::time::sleep(A_WHILE).await;
+    assert_eq!(plays(&home).1, "abcde");
+}
+
+#[tokio::test]
+async fn a_list_goes_on_growing_when_the_next_choice_cannot_play() {
+    let home = quiet().await;
+    let list: Vec<_> = ('a'..='h').map(|letter| uri("track", letter)).collect();
+    home.execute(OFFICE, play(&list, "sam")).await.unwrap();
+    home.world.lock().unwrap().default_account_only = true;
+    let song = play(&[uri("track", 'x')], "kids");
+    home.execute(OFFICE, song).await.unwrap_err();
+    until_queued(&home, "abcdefgh").await;
+    assert!(plays(&home).0);
+}
+
+#[tokio::test]
+async fn a_short_playlist_is_handed_over_as_a_whole_if_sonos_can_read_it() {
+    let home = quiet().await;
+    for (private_lists, length, queued, track) in [
+        (false, 3, "abc", "2"),
+        (false, 570, "bc", "1"),
+        (true, 3, "bc", "1"),
+    ] {
+        home.world.lock().unwrap().private_lists = private_lists;
+        let media = ['b', 'c'].map(|letter| uri("track", letter).parse().unwrap());
+        let action = Action::Play {
+            media: media.to_vec().try_into().unwrap(),
+            profile: Some(profile("sam")),
+            mode: PlayMode::Now,
+            within: Some(Within {
+                of: uri("playlist", 'p').parse().unwrap(),
+                position: 1,
+                length,
+            }),
+        };
+        home.execute(OFFICE, action).await.unwrap();
+        assert_eq!(plays(&home), (true, queued.into()));
+        let world = home.world.lock().unwrap();
+        assert_eq!(world.rooms["RINCON_OFFICE"].track, track);
     }
 }
 

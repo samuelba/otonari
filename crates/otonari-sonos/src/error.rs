@@ -16,6 +16,8 @@ pub enum SpeakerError {
     TooLong,
     #[error("the queue was changed by someone else at the same time")]
     QueueChanged,
+    #[error("this song is not in the list any more")]
+    NotInList,
 }
 
 impl From<ParseError> for SpeakerError {

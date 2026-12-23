@@ -23,5 +23,5 @@ pub use cue::Cue;
 pub use enqueue::Enqueue;
 pub use error::SpeakerError;
 pub use network::Network;
-pub use speaker::Speaker;
+pub use speaker::{Music, Rest, Speaker};
 pub use xml::ParseError;

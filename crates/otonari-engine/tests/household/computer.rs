@@ -77,6 +77,7 @@ async fn spotify_moves_the_music_here_and_then_it_is_told_directly() {
         media: media.try_into().unwrap(),
         profile: None,
         mode: PlayMode::Now,
+        within: None,
     };
     home.execute(COMPUTER, action).await.unwrap();
     assert_eq!(home.log(), [started]);

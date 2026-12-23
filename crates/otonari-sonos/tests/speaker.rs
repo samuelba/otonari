@@ -9,10 +9,10 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use otonari_core::{MediaList, PlayMode, Repeat, Volume};
+use otonari_core::{MediaList, MediaUri, PlayMode, Repeat, Volume};
 use otonari_sonos::soap::SoapError;
 use otonari_sonos::transport::Mode;
-use otonari_sonos::{Account, Cue, Network, Speaker, SpeakerError};
+use otonari_sonos::{Account, Cue, Music, Network, Rest, Speaker, SpeakerError};
 
 const TOKEN: &str = "0a1b2c3d";
 const SERIAL: u32 = 7;
@@ -29,6 +29,8 @@ struct Meddler {
 #[derive(Debug, Default)]
 struct Fake {
     queue: Vec<String>,
+    /// What is on every album.
+    album: Vec<String>,
     version: usize,
     track: usize,
     meddler: Option<Meddler>,
@@ -116,21 +118,25 @@ async fn answer(
             let known = metadata.contains(&format!("-{TOKEN}-"));
             let serial = if known { SERIAL } else { DEFAULT_SERIAL };
             let first = position("DesiredFirstTrackNumberEnqueued");
-            for (index, uri) in uris.iter().enumerate() {
-                let uri = match uri.split_once("&sn=").unwrap() {
-                    (album, _) if album.starts_with("x-rincon-cpcontainer") => "from-an-album?a=1",
-                    (track, _) => track,
-                };
-                let uri = format!("{uri}&sn={serial}");
-                fake.queue.insert(first - 1 + index, uri);
+            let mut added = Vec::new();
+            for uri in &uris {
+                match uri.split_once("&sn=").unwrap() {
+                    (album, _) if album.starts_with("x-rincon-cpcontainer") => {
+                        added.extend(fake.album.clone());
+                    }
+                    (track, _) => added.push(track.to_owned()),
+                }
             }
+            let count = added.len();
+            let added = added.iter().map(|uri| format!("{uri}&sn={serial}"));
+            fake.queue.splice(first - 1..first - 1, added);
             fake.batches.push(uris.len());
             let _ = write!(
                 answer,
                 "<FirstTrackNumberEnqueued>{first}</FirstTrackNumberEnqueued>\
                  <NumTracksAdded>{}</NumTracksAdded><NewQueueLength>{}</NewQueueLength>\
                  <NewUpdateID>{}</NewUpdateID>",
-                uris.len(),
+                count,
                 fake.queue.len(),
                 fake.version
             );
@@ -197,6 +203,7 @@ async fn start(queued: usize, track: usize) -> (Speaker, Shared) {
     let fake = Shared::new(Mutex::new(Fake {
         queue: (0..queued).map(|n| format!("old-{n}?sn=1")).collect(),
         track,
+        album: vec!["from-an-album?a=1".into()],
         ..Fake::default()
     }));
     let app = Router::new().fallback(answer).with_state(fake.clone());
@@ -239,7 +246,7 @@ async fn playing_now_replaces_the_queue() {
     let (speaker, fake) = start(2, 1).await;
     let id = "RINCON_A".parse().unwrap();
     speaker
-        .play(&id, &media(3), &account(TOKEN), PlayMode::Now, ())
+        .play(&id, Music::List(&media(3)), &account(TOKEN), &mut ())
         .await
         .unwrap();
     assert_eq!(letters(&fake), "abc");
@@ -253,19 +260,148 @@ async fn playing_now_replaces_the_queue() {
     );
 }
 
+async fn play_now(speaker: &Speaker, list: &MediaList) -> Result<Rest, SpeakerError> {
+    let id = "RINCON_A".parse().unwrap();
+    let rest = speaker
+        .play(&id, Music::List(list), &account(TOKEN), &mut ())
+        .await;
+    rest.map(|rest| rest.expect("something is left"))
+}
+
+fn alphabet(count: usize) -> String {
+    ('a'..='z').cycle().take(count).collect()
+}
+
 #[tokio::test]
 async fn a_long_list_plays_before_it_is_complete() {
     let (speaker, fake) = start(2, 1).await;
-    let id = "RINCON_A".parse().unwrap();
+    let mut rest = play_now(&speaker, &media(40)).await.unwrap();
+    assert_eq!(letters(&fake), alphabet(5));
+    assert_eq!(fake.lock().unwrap().batches, [1, 2, 2]);
+    assert_eq!(fake.lock().unwrap().length_at_play, 5);
+    while !rest.is_empty() {
+        speaker.extend(&mut rest, &()).await.unwrap();
+    }
+    assert_eq!(letters(&fake), alphabet(40));
+    speaker.extend(&mut rest, &()).await.unwrap();
+    assert_eq!(letters(&fake), alphabet(40), "nothing is left");
+}
+
+#[tokio::test]
+async fn a_list_grows_where_it_ends_when_others_change_the_queue() {
+    let (speaker, fake) = start(0, 1).await;
+    let mut rest = play_now(&speaker, &media(7)).await.unwrap();
+    let account = account(TOKEN);
+    let other = |letter: &str| {
+        let uri = format!("spotify:track:{}", letter.repeat(22));
+        MediaList::try_from(vec![uri.parse().unwrap()]).unwrap()
+    };
+    let (next, last) = (other("X"), other("Y"));
     speaker
-        .play(&id, &media(40), &account(TOKEN), PlayMode::Now, ())
+        .enqueue(&next, &account, PlayMode::Next)
         .await
         .unwrap();
-    let expected: String = ('a'..='z').cycle().take(40).collect();
+    speaker
+        .enqueue(&last, &account, PlayMode::Last)
+        .await
+        .unwrap();
+    speaker.extend(&mut rest, &()).await.unwrap();
+    assert_eq!(letters(&fake), "aXbcdefY");
+    speaker.clear_queue().await.unwrap();
+    let error = speaker.extend(&mut rest, &()).await.unwrap_err();
+    assert!(matches!(error, SpeakerError::QueueChanged));
+    assert_eq!(
+        letters(&fake),
+        "",
+        "whoever cleared the queue wants it empty"
+    );
+}
+
+#[tokio::test]
+async fn albums_follow_each_other_whatever_is_put_between() {
+    let (speaker, fake) = start(0, 1).await;
+    fake.lock().unwrap().album = on_album(&media(7));
+    let album = |letter: &str| {
+        format!("spotify:album:{}", letter.repeat(22))
+            .parse()
+            .unwrap()
+    };
+    let albums = MediaList::try_from(vec![album("A"), album("B"), album("C")]).unwrap();
+    let mut rest = play_now(&speaker, &albums).await.unwrap();
+    assert_eq!((letters(&fake), rest.len()), ("abcdefg".into(), 2));
+    speaker.extend(&mut rest, &()).await.unwrap();
+    let song: MediaUri = format!("spotify:track:{}", "X".repeat(22)).parse().unwrap();
+    let many = MediaList::try_from(vec![song; 120]).unwrap();
+    speaker
+        .enqueue(&many, &account(TOKEN), PlayMode::Next)
+        .await
+        .unwrap();
+    speaker.extend(&mut rest, &()).await.unwrap();
+    let expected = format!("a{}bcdefgabcdefgabcdefg", "X".repeat(120));
     assert_eq!(letters(&fake), expected);
-    let fake = fake.lock().unwrap();
-    assert_eq!(fake.batches, [1, 6, 6, 6, 6, 6, 6, 3]);
-    assert_eq!(fake.length_at_play, 1);
+}
+
+#[tokio::test]
+async fn a_list_goes_on_after_a_track_sonos_refuses() {
+    let (speaker, fake) = start(2, 1).await;
+    fake.lock().unwrap().patience = Some(2);
+    let mut rest = play_now(&speaker, &media(6)).await.unwrap();
+    assert_eq!(letters(&fake), "abc", "it plays with what there is");
+    speaker.extend(&mut rest, &()).await.unwrap();
+    fake.lock().unwrap().patience = None;
+    speaker.extend(&mut rest, &()).await.unwrap();
+    assert_eq!((letters(&fake), rest.len()), ("abce".into(), 1));
+}
+
+fn on_album(tracks: &MediaList) -> Vec<String> {
+    let tracks = tracks.as_slice().iter();
+    let row = |uri: &MediaUri| {
+        let uri = uri.to_string().replace(':', "%3a");
+        format!("x-sonos-spotify:{uri}?sid=9")
+    };
+    tracks.map(row).collect()
+}
+
+fn within<'a>(whole: &'a MediaUri, position: u32, track: &'a MediaUri) -> Music<'a> {
+    Music::Within {
+        whole,
+        position,
+        track,
+    }
+}
+
+#[tokio::test]
+async fn an_album_plays_from_any_of_its_tracks() {
+    let id = "RINCON_A".parse().unwrap();
+    let album = format!("spotify:album:{}", "z".repeat(22)).parse().unwrap();
+    let tracks = media(5);
+    // Sonos may leave tracks out, so the position is only a hint.
+    for (position, track, target) in [(0, 0, "Seek 1"), (3, 3, "Seek 4"), (4, 1, "Seek 2")] {
+        let (speaker, fake) = start(2, 1).await;
+        fake.lock().unwrap().album = on_album(&tracks);
+        let music = within(&album, position, &tracks.as_slice()[track]);
+        let rest = speaker.play(&id, music, &account(TOKEN), &mut ()).await;
+        assert!(rest.unwrap().is_none());
+        assert_eq!(letters(&fake), "abcde");
+        assert_eq!(fake.lock().unwrap().log[1], target);
+        assert_eq!(fake.lock().unwrap().batches, [1]);
+    }
+}
+
+#[tokio::test]
+async fn an_album_without_the_track_leaves_the_queue_alone() {
+    let (speaker, fake) = start(2, 1).await;
+    fake.lock().unwrap().album = on_album(&media(5));
+    let id = "RINCON_A".parse().unwrap();
+    let album = format!("spotify:album:{}", "z".repeat(22)).parse().unwrap();
+    let missing = media(6).as_slice()[5].clone();
+    let error = speaker
+        .play(&id, within(&album, 2, &missing), &account(TOKEN), &mut ())
+        .await
+        .unwrap_err();
+    assert!(matches!(error, SpeakerError::NotInList));
+    assert_eq!(letters(&fake), "oo");
+    assert!(fake.lock().unwrap().log.is_empty(), "nothing plays");
 }
 
 /// Wanted until it was asked for this often.
@@ -286,9 +422,9 @@ async fn music_nobody_wants_any_more_is_queued_but_does_not_play() {
     for (patience, plays) in [(0, 0), (1, 1)] {
         let (speaker, fake) = start(2, 1).await;
         let id = "RINCON_A".parse().unwrap();
-        let cue = Until(AtomicUsize::new(patience));
+        let mut cue = Until(AtomicUsize::new(patience));
         speaker
-            .play(&id, &media(3), &account(TOKEN), PlayMode::Now, cue)
+            .play(&id, Music::List(&media(3)), &account(TOKEN), &mut cue)
             .await
             .expect("there may be nothing to pause any more");
         assert_eq!(letters(&fake), "abc");
@@ -313,7 +449,7 @@ async fn the_sonos_app_may_change_the_queue_meanwhile() {
             let (speaker, fake) = start(2, 1).await;
             fake.lock().unwrap().meddler = Some(Meddler { action, change });
             speaker
-                .play(&id, &media(3), &account(TOKEN), PlayMode::Now, ())
+                .play(&id, Music::List(&media(3)), &account(TOKEN), &mut ())
                 .await
                 .unwrap();
             assert_eq!(letters(&fake), "abc", "{action}");
@@ -338,7 +474,7 @@ async fn a_track_that_moved_is_still_checked() {
         };
         let (speaker, fake) = start().await;
         let error = speaker
-            .play(&id, &media(1), &account("deadbeef"), PlayMode::Now, ())
+            .play(&id, Music::List(&media(1)), &account("deadbeef"), &mut ())
             .await
             .unwrap_err();
         assert!(matches!(error, SpeakerError::WrongAccount { .. }));
@@ -352,7 +488,7 @@ async fn a_track_that_moved_is_still_checked() {
 
         let (speaker, fake) = start().await;
         speaker
-            .play(&id, &media(1), &account(TOKEN), PlayMode::Last, ())
+            .enqueue(&media(1), &account(TOKEN), PlayMode::Last)
             .await
             .unwrap();
         assert_eq!(letters(&fake), format!("{left}a"));
@@ -371,10 +507,9 @@ async fn an_album_that_moved_does_not_play() {
     let error = speaker
         .play(
             &"RINCON_A".parse().unwrap(),
-            &vec![album].try_into().unwrap(),
+            Music::List(&vec![album].try_into().unwrap()),
             &account(TOKEN),
-            PlayMode::Now,
-            (),
+            &mut (),
         )
         .await
         .unwrap_err();
@@ -396,10 +531,9 @@ async fn only_the_checked_track_starts() {
     speaker
         .play(
             &"RINCON_A".parse().unwrap(),
-            &media(1),
+            Music::List(&media(1)),
             &account(TOKEN),
-            PlayMode::Now,
-            (),
+            &mut (),
         )
         .await
         .unwrap();
@@ -409,7 +543,6 @@ async fn only_the_checked_track_starts() {
 
 #[tokio::test]
 async fn a_failed_list_does_not_take_other_tracks_with_it() {
-    let id = "RINCON_A".parse().unwrap();
     for mode in [PlayMode::Next, PlayMode::Last] {
         let (speaker, fake) = start(3, 1).await;
         fake.lock().unwrap().patience = Some(2);
@@ -417,9 +550,7 @@ async fn a_failed_list_does_not_take_other_tracks_with_it() {
             action: "Add after adding",
             change: remove_first,
         });
-        let play = speaker
-            .play(&id, &media(40), &account(TOKEN), mode, ())
-            .await;
+        let play = speaker.enqueue(&media(40), &account(TOKEN), mode).await;
         assert!(matches!(
             play,
             Err(SpeakerError::Soap(SoapError::Refused(804)))
@@ -432,12 +563,11 @@ async fn a_failed_list_does_not_take_other_tracks_with_it() {
 
 #[tokio::test]
 async fn a_list_that_fails_halfway_is_taken_back() {
-    let id = "RINCON_A".parse().unwrap();
     for mode in [PlayMode::Next, PlayMode::Last] {
         let (speaker, fake) = start(2, 1).await;
         fake.lock().unwrap().patience = Some(2);
         let error = speaker
-            .play(&id, &media(40), &account(TOKEN), mode, ())
+            .enqueue(&media(40), &account(TOKEN), mode)
             .await
             .unwrap_err();
         assert!(matches!(error, SpeakerError::Soap(SoapError::Refused(804))));
@@ -448,14 +578,10 @@ async fn a_list_that_fails_halfway_is_taken_back() {
 #[tokio::test]
 async fn of_two_lists_at_once_one_stays() {
     let (speaker, fake) = start(2, 1).await;
-    let id = "RINCON_A".parse().unwrap();
-    let (list, account) = (media(40), account(TOKEN));
-    let play = || speaker.play(&id, &list, &account, PlayMode::Now, ());
-    let (one, two) = tokio::join!(play(), play());
-    one.unwrap();
-    two.unwrap();
-    let expected: String = ('a'..='z').cycle().take(40).collect();
-    assert_eq!(letters(&fake), expected);
+    let list = media(40);
+    let (one, two) = tokio::join!(play_now(&speaker, &list), play_now(&speaker, &list));
+    assert_eq!((one.unwrap().len(), two.unwrap().len()), (35, 35));
+    assert_eq!(letters(&fake), alphabet(5));
 }
 
 #[tokio::test]
@@ -471,11 +597,10 @@ async fn commands_are_not_forwarded_to_another_host() {
 
 #[tokio::test]
 async fn queueing_keeps_the_order() {
-    let id = "RINCON_A".parse().unwrap();
     for (mode, expected) in [(PlayMode::Next, "oabo"), (PlayMode::Last, "ooab")] {
         let (speaker, fake) = start(2, 1).await;
         speaker
-            .play(&id, &media(2), &account(TOKEN), mode, ())
+            .enqueue(&media(2), &account(TOKEN), mode)
             .await
             .unwrap();
         assert_eq!(letters(&fake), expected);
@@ -488,7 +613,7 @@ async fn a_wrong_account_leaves_the_queue_alone() {
     let (speaker, fake) = start(2, 1).await;
     let id = "RINCON_A".parse().unwrap();
     let error = speaker
-        .play(&id, &media(2), &account("deadbeef"), PlayMode::Now, ())
+        .play(&id, Music::List(&media(2)), &account("deadbeef"), &mut ())
         .await
         .unwrap_err();
     assert!(matches!(

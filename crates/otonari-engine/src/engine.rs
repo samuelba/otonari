@@ -18,6 +18,7 @@ use tokio::task::{AbortHandle, JoinHandle};
 use crate::limit::Limits;
 use crate::local::Local;
 use crate::logins::Logins;
+use crate::pace::Pace;
 use crate::settings::Person;
 use crate::start::Starts;
 use crate::{EngineError, Settings, Store, connect, sonos};
@@ -34,6 +35,7 @@ pub struct Config {
     pub sonos: Timing,
     /// To play on this computer. `None` where nobody listens, such as on a server.
     pub local: Option<otonari_soloist::Config>,
+    pub pace: Pace,
 }
 
 impl Config {
@@ -43,6 +45,7 @@ impl Config {
             spotify: Endpoints::default(),
             sonos: Timing::default(),
             local: None,
+            pace: Pace::default(),
         }
     }
 }
@@ -85,6 +88,7 @@ pub(crate) struct Shared {
     pub devices: Mutex<BTreeMap<DeviceId, Vec<ProfileId>>>,
     pub limits: Limits,
     pub starts: Arc<Starts>,
+    pub pace: Pace,
     pub local: Local,
     sleep_timers: Mutex<BTreeMap<OutputId, SleepTimer>>,
     /// Asks for news about Connect devices.
@@ -138,6 +142,7 @@ impl Engine {
             devices: Mutex::default(),
             limits: Limits::default(),
             starts: Arc::default(),
+            pace: config.pace,
             local: Local::new(config.local),
             sleep_timers: Mutex::default(),
             look: Notify::new(),
@@ -174,6 +179,7 @@ impl Engine {
     /// holds up their events for everybody else.
     pub async fn close(&self) {
         self.background.others.iter().for_each(JoinHandle::abort);
+        self.shared.starts.end_all_turns();
         let sonos = lock(&self.background.sonos).take();
         let sonos = async {
             if let Some(sonos) = sonos {

@@ -11,9 +11,9 @@ use axum::extract::{Form, Request, State};
 use axum::http::{Response, StatusCode};
 use axum::routing::post;
 pub use otonari_core::{
-    Action, Answer, Command, Event, OutputId, PlayMode, ProfileId, Query, Status, Volume,
+    Action, Answer, Command, Event, OutputId, PlayMode, ProfileId, Query, Status, Volume, Within,
 };
-pub use otonari_engine::{Config, Engine, EngineError, Settings, Store};
+pub use otonari_engine::{Config, Engine, EngineError, Pace, Settings, Store};
 use otonari_sonos::monitor::Timing;
 use otonari_spotify::Endpoints;
 use serde_json::{Value, json};
@@ -36,6 +36,8 @@ pub struct Room {
     pub playing: bool,
     pub queue: Vec<String>,
     pub version: usize,
+    /// Where it was asked to play from.
+    pub track: String,
     /// Where the music comes from.
     pub source: String,
     /// What it is slow at, and how slow.
@@ -72,6 +74,8 @@ pub struct World {
     pub cannot_start: bool,
     /// Whether Sonos plays everything from the default account.
     pub default_account_only: bool,
+    /// Whether Sonos refuses playlists.
+    pub private_lists: bool,
     pub subscribed: usize,
     pub cancelled: usize,
 }
@@ -167,6 +171,7 @@ async fn sonos(
     let known = |uri: &str| uri.split_once("sn=").map(|(_, sn)| sn.to_owned());
     let mut line = None;
     let default_only = world.default_account_only;
+    let private_lists = world.private_lists;
     let room = world.rooms.get_mut(id).unwrap();
     let answer = match action {
         "GetTransportInfo" => {
@@ -216,6 +221,19 @@ async fn sonos(
                 .unwrap_or(&LINKED[0]);
             let first: usize = argument("DesiredFirstTrackNumberEnqueued").parse().unwrap();
             let uris: Vec<_> = uris.split(' ').collect();
+            let has_list = uris[0].starts_with("x-rincon-cpcontainer:1006206c");
+            if has_list && private_lists {
+                return refused(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+            let inside = ['a', 'b', 'c'].map(|letter| {
+                let uri = uri("track", letter).replace(':', "%3a");
+                format!("x-sonos-spotify:{uri}?sid=9&sn=0")
+            });
+            let uris = if has_list {
+                inside.iter().map(String::as_str).collect()
+            } else {
+                uris
+            };
             for (index, uri) in uris.iter().enumerate() {
                 let uri = uri.split("sn=").next().unwrap();
                 room.queue
@@ -252,7 +270,10 @@ async fn sonos(
             }
             String::new()
         }
-        "Seek" => String::new(),
+        "Seek" => {
+            argument("Target").clone_into(&mut room.track);
+            String::new()
+        }
         "Play" => {
             room.playing = true;
             let account = room.queue.first().and_then(|uri| known(uri));
@@ -465,6 +486,10 @@ impl Home {
                 renew: Duration::from_secs(60),
                 retry: Duration::from_millis(20),
             },
+            pace: Pace {
+                first: Duration::from_millis(100),
+                between: Duration::from_millis(10),
+            },
         };
         let home = Self {
             engine: Engine::start(config.clone()).unwrap(),
@@ -536,6 +561,7 @@ impl Home {
             media,
             profile: who.map(profile),
             mode: PlayMode::Now,
+            within: None,
         };
         self.execute(id, action).await
     }
@@ -546,6 +572,7 @@ impl Home {
             media: media.try_into().unwrap(),
             profile: Some(profile(who)),
             mode,
+            within: None,
         };
         self.execute(id, action).await
     }

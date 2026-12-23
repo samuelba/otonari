@@ -5,12 +5,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use otonari_core::{DeviceId, MediaList, MediaUri, PlayMode, Volume};
+use otonari_core::{DeviceId, Volume};
 use reqwest::Method;
 use tokio::sync::Mutex;
-use tokio::time::timeout;
 
-use crate::cue::Cue;
+use crate::Network;
 use crate::error::SpeakerError;
 use crate::favorites::{self, LinkedAccount};
 use crate::monitor::Update;
@@ -22,58 +21,27 @@ use crate::transport::{
     Mode, TransportChange, account_serial, parse_duration, parse_item, parse_items, parse_serials,
     parse_status,
 };
-use crate::xml::{ParseError, parse};
-use crate::{Account, Enqueue, Network, Token};
+use crate::xml::ParseError;
+
+mod queue;
+
+use queue::{ATTEMPTS, Queue, Range};
+pub use queue::{Music, Rest};
 
 pub const PORT: u16 = 1400;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// An older speaker answers only once it has found the music.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
-/// A speaker looks every track up before it answers, about 80 ms each. Giving up early would leave
-/// tracks nobody checked.
-const QUEUE_TIMEOUT: Duration = Duration::from_secs(30);
-/// A speaker accepts 16 at once and refuses 50. With more, an older one answers nobody for
-/// seconds, not even a pause.
-const BATCH: usize = 6;
-/// How long a speaker gets to start the music before the rest of a list keeps it busy.
-const SETTLES: Duration = Duration::from_secs(1);
 /// How much of a queue to read at once.
 const PAGE: u32 = 200;
 /// Where a room plays its queue from, followed by its ID.
 const QUEUE: &str = "x-rincon-queue:";
-/// How often to start over when the queue changes at the same moment.
-const ATTEMPTS: usize = 5;
 /// A minute less than a day, in minutes.
 const LONGEST_SLEEP: u16 = 24 * 60 - 1;
-/// How far to look for a track that somebody moved.
-const NEARBY: u32 = 50;
-/// The speaker's answer to a change based on an old look at the queue.
-const OUTDATED: u16 = 1028;
 /// The answer to a pause when nothing plays.
 const NOT_PLAYING: u16 = 701;
 
 type Answer = BTreeMap<String, String>;
-
-/// Tracks in the queue, counted from 1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Range {
-    first: u32,
-    count: u32,
-}
-
-/// Every change raises `version` by one. A speaker refuses a change that names another version, so
-/// nothing is ever removed based on an old look.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Queue {
-    length: u32,
-    version: u32,
-}
-
-struct Found {
-    tracks: Range,
-    queue: Queue,
-    serial: Option<u32>,
-}
 
 /// Clones share a lock, so that two lists queued at once do not get mixed.
 #[derive(Debug, Clone)]
@@ -274,109 +242,12 @@ impl Speaker {
             .map(drop)
     }
 
-    /// Plays or queues `media` from `account`. `id` is this speaker's own ID.
-    ///
-    /// The first item is queued and its account checked before anything else changes, so a wrong
-    /// account leaves the queue as it was. It then plays while the others are still being added,
-    /// unless `cue` says otherwise. An older speaker takes seconds to add anything while it plays, so
-    /// it is better paused before.
-    pub async fn play(
-        &self,
-        id: &DeviceId,
-        media: &MediaList,
-        account: &Account,
-        mode: PlayMode,
-        mut cue: impl Cue,
-    ) -> Result<(), SpeakerError> {
-        // Refuses what Sonos cannot queue before the queue is touched.
-        let items = media
-            .as_slice()
-            .iter()
-            .map(|media| Enqueue::new(media, account))
-            .collect::<Result<Vec<_>, _>>()?;
-        let (first, rest) = items.split_at(1);
-        let _queueing = self.queueing.lock().await;
-        if cue.is_replaced() {
-            return Ok(());
-        }
-        let (added, queue) = self.add_checked(first, account.serial, mode).await?;
-        if cue.is_replaced() {
-            let undone = self.take_back(&first[0], added, queue).await;
-            self.report_leftovers(undone);
-            return Ok(());
-        }
-        if mode == PlayMode::Now {
-            let start = self.replace(first, account.serial, added, queue).await?;
-            self.set_source(&format!("{QUEUE}{}#0", id.as_str()))
-                .await?;
-            let start = start.to_string();
-            self.transport("Seek", &[("Unit", "TRACK_NR"), ("Target", &start)])
-                .await?;
-            self.start(&cue).await?;
-            cue.started();
-            if rest.is_empty() {
-                return Ok(());
-            }
-            if timeout(SETTLES, cue.replaced()).await.is_ok() {
-                return Ok(());
-            }
-            let queue = self.queue().await?;
-            return self
-                .add_rest(rest, queue.length + 1, queue, &cue)
-                .await
-                .map_err(|(error, _)| error);
-        }
-        let start = added.first + added.count;
-        let Err((error, reached)) = self.add_rest(rest, start, queue, &cue).await else {
-            return Ok(());
-        };
-        let undone = match reached {
-            Some((end, queue)) => {
-                let count = end - added.first;
-                self.remove(Range { count, ..added }, queue).await.map(drop)
-            }
-            None => Err(SpeakerError::QueueChanged),
-        };
-        self.report_leftovers(undone);
-        Err(error)
-    }
-
-    async fn start(&self, cue: &impl Cue) -> Result<(), SpeakerError> {
-        if cue.is_wanted() {
-            self.resume().await?;
-        }
-        if cue.is_wanted() {
-            return Ok(());
-        }
-        self.stay_paused().await
-    }
-
     /// Pauses what plays, if anything does.
     pub async fn stay_paused(&self) -> Result<(), SpeakerError> {
         match self.pause().await {
             Err(SpeakerError::Soap(SoapError::Refused(NOT_PLAYING))) => Ok(()),
             paused => paused,
         }
-    }
-
-    /// Learns the `sn` behind `token` without a sound: queues `track`, looks, and removes it.
-    pub async fn serial_of(
-        &self,
-        token: &Token,
-        track: &MediaUri,
-    ) -> Result<Option<u32>, SpeakerError> {
-        let account = Account {
-            token: token.clone(),
-            serial: 0,
-        };
-        let item = Enqueue::new(track, &account)?;
-        let _queueing = self.queueing.lock().await;
-        let (added, queue) = self
-            .add_somewhere(std::slice::from_ref(&item), PlayMode::Last)
-            .await?;
-        let found = self.find_added(&item, added, queue).await;
-        self.take_back(&item, added, queue).await?;
-        found.map(|found| found.serial)
     }
 
     /// How far the current track is. `None` when nothing is loaded.
@@ -429,257 +300,6 @@ impl Speaker {
                 },
             },
         ])
-    }
-
-    /// Adds `item` and makes sure that it belongs to the right account. Takes it back if not.
-    async fn add_checked(
-        &self,
-        item: &[Enqueue],
-        expected: u32,
-        mode: PlayMode,
-    ) -> Result<(Range, Queue), SpeakerError> {
-        let (added, queue) = self.add_somewhere(item, mode).await?;
-        let error = match self.find_added(&item[0], added, queue).await {
-            Ok(found) if found.serial == Some(expected) => return Ok((found.tracks, found.queue)),
-            Ok(Found { serial, .. }) => SpeakerError::WrongAccount {
-                expected,
-                actual: serial,
-            },
-            Err(error) => error,
-        };
-        let undone = self.take_back(&item[0], added, queue).await;
-        self.report_leftovers(undone);
-        Err(error)
-    }
-
-    /// Adds `item` where `mode` wants it. Nothing has changed yet when the speaker calls our look at
-    /// the queue outdated, so it is safe to look again.
-    async fn add_somewhere(
-        &self,
-        item: &[Enqueue],
-        mode: PlayMode,
-    ) -> Result<(Range, Queue), SpeakerError> {
-        for _ in 0..ATTEMPTS {
-            let queue = self.queue().await?;
-            let position = match mode {
-                PlayMode::Now | PlayMode::Last => queue.length + 1,
-                PlayMode::Next => self.current_track().await?.min(queue.length) + 1,
-            };
-            match self.add(item, position, queue).await {
-                Err(SpeakerError::QueueChanged) => {}
-                result => return result,
-            }
-        }
-        Err(SpeakerError::QueueChanged)
-    }
-
-    /// Removes everything but `added`, which holds `item` and is at the end of the queue. Returns
-    /// where `item` is afterwards.
-    async fn replace(
-        &self,
-        item: &[Enqueue],
-        serial: u32,
-        added: Range,
-        queue: Queue,
-    ) -> Result<u32, SpeakerError> {
-        let old = Range {
-            first: 1,
-            count: added.first - 1,
-        };
-        if old.count == 0 {
-            return Ok(1);
-        }
-        match self.remove(old, queue).await {
-            Err(SpeakerError::QueueChanged) => {}
-            result => return result.map(|_| 1),
-        }
-        // Nobody knows any more which tracks are the old ones. All of them were to go.
-        self.transport("RemoveAllTracksFromQueue", &[]).await?;
-        let (added, _) = self.add_checked(item, serial, PlayMode::Last).await?;
-        Ok(added.first)
-    }
-
-    /// Adds `items` from `position` on. When that fails, also tells how far it got, unless somebody
-    /// else changed the queue meanwhile: then nobody knows which tracks are ours.
-    async fn add_rest(
-        &self,
-        items: &[Enqueue],
-        mut position: u32,
-        mut queue: Queue,
-        cue: &impl Cue,
-    ) -> Result<(), (SpeakerError, Option<(u32, Queue)>)> {
-        let mut alone = true;
-        for batch in items.chunks(BATCH) {
-            if cue.is_replaced() {
-                break;
-            }
-            let mut attempt = 1;
-            (position, queue) = loop {
-                let at_the_end = position > queue.length;
-                match self.add(batch, position, queue).await {
-                    Ok((added, now)) => break (added.first + added.count, now),
-                    Err(SpeakerError::QueueChanged) if attempt < ATTEMPTS => {
-                        attempt += 1;
-                        alone = false;
-                        queue = self.queue().await.map_err(|error| (error, None))?;
-                        let end = queue.length + 1;
-                        position = if at_the_end { end } else { position.min(end) };
-                    }
-                    Err(error) => return Err((error, alone.then_some((position, queue)))),
-                }
-            };
-        }
-        Ok(())
-    }
-
-    async fn add(
-        &self,
-        items: &[Enqueue],
-        position: u32,
-        queue: Queue,
-    ) -> Result<(Range, Queue), SpeakerError> {
-        let join =
-            |part: fn(&Enqueue) -> &str| items.iter().map(part).collect::<Vec<_>>().join(" ");
-        let (uris, metadata) = (join(|item| &item.uri), join(|item| &item.metadata));
-        let answer = self
-            .change_queue(
-                "AddMultipleURIsToQueue",
-                &[
-                    ("UpdateID", &queue.version.to_string()),
-                    ("NumberOfURIs", &items.len().to_string()),
-                    ("EnqueuedURIs", &uris),
-                    ("EnqueuedURIsMetaData", &metadata),
-                    ("ContainerURI", ""),
-                    ("ContainerMetaData", ""),
-                    ("DesiredFirstTrackNumberEnqueued", &position.to_string()),
-                    ("EnqueueAsNext", "0"),
-                ],
-            )
-            .await?;
-        let added = Range {
-            first: number(&answer, "FirstTrackNumberEnqueued")?,
-            count: number(&answer, "NumTracksAdded")?,
-        };
-        let queue = Queue {
-            length: number(&answer, "NewQueueLength")?,
-            version: number(&answer, "NewUpdateID")?,
-        };
-        Ok((added, queue))
-    }
-
-    async fn remove(&self, tracks: Range, queue: Queue) -> Result<Queue, SpeakerError> {
-        let answer = self
-            .change_queue(
-                "RemoveTrackRangeFromQueue",
-                &[
-                    ("UpdateID", &queue.version.to_string()),
-                    ("StartingIndex", &tracks.first.to_string()),
-                    ("NumberOfTracks", &tracks.count.to_string()),
-                ],
-            )
-            .await?;
-        Ok(Queue {
-            length: queue.length.saturating_sub(tracks.count),
-            version: number(&answer, "NewUpdateID")?,
-        })
-    }
-
-    /// Removes `item` again, which was added at `added`.
-    async fn take_back(
-        &self,
-        item: &Enqueue,
-        mut added: Range,
-        mut queue: Queue,
-    ) -> Result<(), SpeakerError> {
-        for _ in 0..ATTEMPTS {
-            match self.remove(added, queue).await {
-                Err(SpeakerError::QueueChanged) => {}
-                result => return result.map(drop),
-            }
-            let found = self.find_added(item, added, queue).await?;
-            (added, queue) = (found.tracks, found.queue);
-        }
-        Err(SpeakerError::QueueChanged)
-    }
-
-    /// Cleaning up failed after something else did, which matters more to the caller.
-    fn report_leftovers(&self, undone: Result<(), SpeakerError>) {
-        if let Err(error) = undone {
-            tracing::warn!(error = &error as &dyn std::error::Error, address = %self.address, "tracks stay in the queue");
-        }
-    }
-
-    async fn change_queue(
-        &self,
-        action: &str,
-        arguments: &[(&str, &str)],
-    ) -> Result<Answer, SpeakerError> {
-        let arguments = [&[("InstanceID", "0")], arguments].concat();
-        let body = self
-            .send(Service::AvTransport, action, &arguments, QUEUE_TIMEOUT)
-            .await?;
-        match parse_response(&body) {
-            Err(SoapError::Refused(OUTDATED)) => Err(SpeakerError::QueueChanged),
-            answer => Ok(answer?),
-        }
-    }
-
-    /// Where `item` is now and whose account it plays from. It is at `added` unless somebody changed
-    /// the queue since. A single track is then found by its ID, but what came out of an album or a
-    /// playlist cannot be told from other tracks.
-    async fn find_added(
-        &self,
-        item: &Enqueue,
-        added: Range,
-        queue: Queue,
-    ) -> Result<Found, SpeakerError> {
-        // A speaker that plays takes long to list many.
-        let found = self.find_among(1, item, added, queue).await;
-        if matches!(found, Err(SpeakerError::QueueChanged)) {
-            return self.find_among(2 * NEARBY + 1, item, added, queue).await;
-        }
-        found
-    }
-
-    /// Looks at `count` tracks around `added`.
-    async fn find_among(
-        &self,
-        count: u32,
-        item: &Enqueue,
-        added: Range,
-        queue: Queue,
-    ) -> Result<Found, SpeakerError> {
-        let start = added.first.saturating_sub(1 + count / 2);
-        let answer = self.browse("Q:0", start, count).await?;
-        let now = Queue {
-            length: number(&answer, "TotalMatches")?,
-            version: number(&answer, "UpdateID")?,
-        };
-        let document = parse(text(&answer, "Result")?)?;
-        let uris = document
-            .descendants()
-            .filter(|node| node.tag_name().name() == "res")
-            .filter_map(|node| node.text());
-        let rows = (start + 1..).zip(uris);
-        if now.version == queue.version {
-            let serial = rows
-                .filter(|(position, _)| *position == added.first)
-                .find_map(|(_, uri)| account_serial(uri));
-            return Ok(Found {
-                tracks: added,
-                queue,
-                serial,
-            });
-        }
-        let id = |uri: &str| uri.split('?').next().map(str::to_owned);
-        rows.filter(|(_, uri)| id(uri) == id(&item.uri))
-            .min_by_key(|(position, _)| position.abs_diff(added.first))
-            .map(|(first, uri)| Found {
-                tracks: Range { first, count: 1 },
-                queue: now,
-                serial: account_serial(uri),
-            })
-            .ok_or(SpeakerError::QueueChanged)
     }
 
     async fn queue(&self) -> Result<Queue, SpeakerError> {

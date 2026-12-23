@@ -4,6 +4,7 @@ use otonari_design::Scheme;
 use super::super::prefs::Prefs;
 use super::super::preview::{demo, uri};
 use super::*;
+use crate::link::Link;
 
 fn app() -> App {
     demo(Scheme::Dark, iced::Size::new(1280.0, 820.0))
@@ -403,7 +404,7 @@ fn a_new_room_appears() {
 async fn what_is_known_plays_even_when_the_rest_is_missing() {
     let sam: ProfileId = "sam".parse().unwrap();
     let known = vec![uri("track", 1)];
-    let ask = |known, next| gather(Link::nowhere(), sam.clone(), Shelf::Liked, known, next);
+    let ask = |known, next| play::gather(Link::nowhere(), sam.clone(), Shelf::Liked, known, next);
     assert_eq!(ask(known.clone(), Some(1)).await, Ok(known.clone()));
     assert_eq!(ask(known.clone(), None).await, Ok(known));
     assert!(ask(Vec::new(), Some(0)).await.is_err());

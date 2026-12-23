@@ -48,8 +48,21 @@ polled instead.
 
 ## Starting a song quickly
 
-While an older speaker (Play:1, Play:3) plays, it needs 0.6 to 2.4 seconds to add one track, and about a
-second to list 100. While it is paused, it adds one in 0.1 seconds. So Otonari pauses the old music
-first. The rest of the wait, a bit more than a second, is the speaker loading the music.
+While an older speaker (Play:1, Play:3) plays, it needs about a second for every track that is added,
+and answers nothing else meanwhile, not even a pause. While it is paused, it adds one in 0.1 seconds.
+So Otonari pauses the old music first. The rest of the wait, a bit more than a second, is the speaker
+loading the music.
+
+- **Albums and playlists** of up to 100 tracks are handed over whole. That takes less than half a
+  second for 50 tracks, but 4 seconds for 570. Otonari then looks for the chosen track and jumps to
+  it. When Sonos cannot read a playlist, for example because it is private to somebody else, its
+  tracks are added one by one, as below.
+- **Longer lists** would take too long, and Sonos refuses Liked Songs as a whole (error 800). Five
+  tracks are added before the first one plays. The others follow in the background, the first after 10
+  seconds and then one every 5 seconds, so that the speaker still answers quickly. A list of 200
+  tracks is complete after about 20 minutes. If Otonari is closed earlier, the list stays shorter.
+
+The background work ends when somebody chooses other music or clears the queue, also in the Sonos app.
+Tracks that are added to the queue meanwhile stay where they were put.
 
 A newer choice replaces one that is still being prepared. Nothing waits for its turn.
