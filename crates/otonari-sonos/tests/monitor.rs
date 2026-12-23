@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Body;
@@ -494,6 +494,7 @@ async fn many_events_ask_only_now_and_then() {
         gap: Duration::from_millis(200),
         ..events_only()
     };
+    let since = Instant::now();
     let mut home = start(timing, |_, _| {}).await;
     home.wait_for(rooms).await;
     home.subscribed().await;
@@ -503,7 +504,9 @@ async fn many_events_ask_only_now_and_then() {
     }
     home.wait_for(loudness("RINCON_B", 59)).await;
     let looks = home.b.set(|behaviour| behaviour.looks);
-    assert!(looks <= 6, "{looks}");
+    // A slow computer takes longer over the same changes, and looks more often in that time.
+    let most = since.elapsed().as_millis() / timing.gap.as_millis() + 3;
+    assert!(looks as u128 <= most, "{looks} looks, not {most}");
 }
 
 #[tokio::test]
