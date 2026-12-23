@@ -11,9 +11,8 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use otonari_core::{MediaList, PlayMode, Repeat, Volume};
 use otonari_sonos::soap::SoapError;
-use otonari_sonos::speaker::Cue;
 use otonari_sonos::transport::Mode;
-use otonari_sonos::{Account, Network, Speaker, SpeakerError};
+use otonari_sonos::{Account, Cue, Network, Speaker, SpeakerError};
 
 const TOKEN: &str = "0a1b2c3d";
 const SERIAL: u32 = 7;
@@ -279,7 +278,7 @@ impl Cue for Until {
         left > 0
     }
 
-    fn started(self) {}
+    fn started(&mut self) {}
 }
 
 #[tokio::test]

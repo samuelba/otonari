@@ -2,8 +2,10 @@
 //! is chosen.
 
 pub mod account;
+mod cue;
 pub mod discovery;
 pub mod enqueue;
+mod error;
 pub mod events;
 pub mod favorites;
 pub mod monitor;
@@ -17,7 +19,9 @@ mod watcher;
 mod xml;
 
 pub use account::{Account, Token};
+pub use cue::Cue;
 pub use enqueue::Enqueue;
+pub use error::SpeakerError;
 pub use network::Network;
-pub use speaker::{Speaker, SpeakerError};
+pub use speaker::Speaker;
 pub use xml::ParseError;

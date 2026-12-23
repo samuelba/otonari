@@ -45,3 +45,11 @@ the first item and adds the rest meanwhile.
 Speakers send their state right after `SUBSCRIBE`. `AVTransport` events do not include the position,
 so Otonari asks for it. A speaker that cannot reach Otonari, for example because of a firewall, is
 polled instead.
+
+## Starting a song quickly
+
+While an older speaker (Play:1, Play:3) plays, it needs 0.6 to 2.4 seconds to add one track, and about a
+second to list 100. While it is paused, it adds one in 0.1 seconds. So Otonari pauses the old music
+first. The rest of the wait, a bit more than a second, is the speaker loading the music.
+
+A newer choice replaces one that is still being prepared. Nothing waits for its turn.

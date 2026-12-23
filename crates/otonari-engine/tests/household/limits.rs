@@ -83,12 +83,13 @@ async fn a_limit_holds_for_music_that_waits() {
     home.play(OFFICE, &uri("track", 'a'), Some("sam"))
         .await
         .unwrap();
+    home.log();
     home.execute(OFFICE, Action::SetVolume { volume })
         .await
         .unwrap();
     assert_eq!(
         home.log(),
-        ["RINCON_OFFICE plays from 3", "RINCON_OFFICE volume 100"],
+        ["RINCON_OFFICE volume 100"],
         "the kids' music is gone"
     );
 }

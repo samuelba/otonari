@@ -89,6 +89,8 @@ fn a_song_that_starts_can_be_paused_at_once() {
     let _ = app.update(Message::Play(vec![uri("track", 2)], PlayMode::Now));
     let status = |app: &App| app.leader().unwrap().playback.status;
     assert_eq!(status(&app), Status::Loading);
+    now(&mut app, "RINCON_4", Status::Paused);
+    assert_eq!(status(&app), Status::Loading, "only the song before pauses");
     let _ = app.update(Message::PlayPause);
     assert_eq!(status(&app), Status::Paused);
 }

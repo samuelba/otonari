@@ -115,7 +115,10 @@ async fn a_group_follows_its_leader() {
     );
     home.until(|state| state.outputs()[&output(BEDROOM)].follows == Some(output(OFFICE)))
         .await;
-    home.execute(BEDROOM, Action::Pause).await.unwrap();
+    home.execute(BEDROOM, Action::Resume).await.unwrap();
+    for _ in 0..2 {
+        home.execute(BEDROOM, Action::Pause).await.unwrap();
+    }
     home.execute(BEDROOM, Action::SetShuffle { shuffle: true })
         .await
         .unwrap();
@@ -126,6 +129,7 @@ async fn a_group_follows_its_leader() {
     assert_eq!(
         home.log(),
         [
+            "RINCON_OFFICE plays from ",
             "RINCON_OFFICE Pause",
             "RINCON_OFFICE SetPlayMode",
             "RINCON_OFFICE ConfigureSleepTimer",

@@ -70,6 +70,8 @@ pub struct World {
     pub computer: Option<(Arc<Mutex<fake::World>>, broadcast::Sender<Value>)>,
     /// Whether starting music seems to fail.
     pub cannot_start: bool,
+    /// Whether Sonos plays everything from the default account.
+    pub default_account_only: bool,
     pub subscribed: usize,
     pub cancelled: usize,
 }
@@ -164,6 +166,7 @@ async fn sonos(
     let ids: Vec<&'static str> = world.rooms.keys().copied().collect();
     let known = |uri: &str| uri.split_once("sn=").map(|(_, sn)| sn.to_owned());
     let mut line = None;
+    let default_only = world.default_account_only;
     let room = world.rooms.get_mut(id).unwrap();
     let answer = match action {
         "GetTransportInfo" => {
@@ -209,6 +212,7 @@ async fn sonos(
             let token = LINKED
                 .iter()
                 .find(|(token, ..)| body.contains(&format!("-{token}-Token")))
+                .filter(|_| !default_only)
                 .unwrap_or(&LINKED[0]);
             let first: usize = argument("DesiredFirstTrackNumberEnqueued").parse().unwrap();
             let uris: Vec<_> = uris.split(' ').collect();
@@ -254,6 +258,12 @@ async fn sonos(
             let account = room.queue.first().and_then(|uri| known(uri));
             line = Some(format!("plays from {}", account.unwrap_or_default()));
             String::new()
+        }
+        "Pause" if !room.playing => {
+            let reason = "<Envelope><Body><Fault><detail><UPnPError><errorCode>701</errorCode>\
+                          </UPnPError></detail></Fault></Body></Envelope>";
+            let answer = Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR);
+            return answer.body(Body::from(reason)).unwrap();
         }
         "Pause" => {
             room.playing = false;

@@ -8,9 +8,10 @@ use std::time::Duration;
 use otonari_core::{DeviceId, MediaList, MediaUri, PlayMode, Volume};
 use reqwest::Method;
 use tokio::sync::Mutex;
-use tokio::time::sleep;
+use tokio::time::timeout;
 
-use crate::enqueue::EnqueueError;
+use crate::cue::Cue;
+use crate::error::SpeakerError;
 use crate::favorites::{self, LinkedAccount};
 use crate::monitor::Update;
 use crate::network::read;
@@ -51,28 +52,6 @@ const OUTDATED: u16 = 1028;
 /// The answer to a pause when nothing plays.
 const NOT_PLAYING: u16 = 701;
 
-#[derive(Debug, thiserror::Error)]
-pub enum SpeakerError {
-    #[error("{}", if .0.is_timeout() { "the speaker takes too long to answer" } else { "the speaker does not answer" })]
-    Unreachable(#[from] reqwest::Error),
-    #[error(transparent)]
-    Soap(#[from] SoapError),
-    #[error(transparent)]
-    Enqueue(#[from] EnqueueError),
-    #[error("Sonos chose another Spotify account (sn={actual:?} instead of {expected})")]
-    WrongAccount { expected: u32, actual: Option<u32> },
-    #[error("the speaker's answer is too long")]
-    TooLong,
-    #[error("the queue was changed by someone else at the same time")]
-    QueueChanged,
-}
-
-impl From<ParseError> for SpeakerError {
-    fn from(error: ParseError) -> Self {
-        Self::Soap(error.into())
-    }
-}
-
 type Answer = BTreeMap<String, String>;
 
 /// Tracks in the queue, counted from 1.
@@ -94,22 +73,6 @@ struct Found {
     tracks: Range,
     queue: Queue,
     serial: Option<u32>,
-}
-
-/// Whoever has music start, and may change their mind while it is being prepared.
-pub trait Cue {
-    fn is_wanted(&self) -> bool;
-    /// The music plays, or would if it was still wanted.
-    fn started(self);
-}
-
-/// Always wanted.
-impl Cue for () {
-    fn is_wanted(&self) -> bool {
-        true
-    }
-
-    fn started(self) {}
 }
 
 /// Clones share a lock, so that two lists queued at once do not get mixed.
@@ -315,14 +278,15 @@ impl Speaker {
     ///
     /// The first item is queued and its account checked before anything else changes, so a wrong
     /// account leaves the queue as it was. It then plays while the others are still being added,
-    /// unless `cue` says otherwise.
+    /// unless `cue` says otherwise. An older speaker takes seconds to add anything while it plays, so
+    /// it is better paused before.
     pub async fn play(
         &self,
         id: &DeviceId,
         media: &MediaList,
         account: &Account,
         mode: PlayMode,
-        cue: impl Cue,
+        mut cue: impl Cue,
     ) -> Result<(), SpeakerError> {
         // Refuses what Sonos cannot queue before the queue is touched.
         let items = media
@@ -332,7 +296,15 @@ impl Speaker {
             .collect::<Result<Vec<_>, _>>()?;
         let (first, rest) = items.split_at(1);
         let _queueing = self.queueing.lock().await;
+        if cue.is_replaced() {
+            return Ok(());
+        }
         let (added, queue) = self.add_checked(first, account.serial, mode).await?;
+        if cue.is_replaced() {
+            let undone = self.take_back(&first[0], added, queue).await;
+            self.report_leftovers(undone);
+            return Ok(());
+        }
         if mode == PlayMode::Now {
             let start = self.replace(first, account.serial, added, queue).await?;
             self.set_source(&format!("{QUEUE}{}#0", id.as_str()))
@@ -345,15 +317,17 @@ impl Speaker {
             if rest.is_empty() {
                 return Ok(());
             }
-            sleep(SETTLES).await;
+            if timeout(SETTLES, cue.replaced()).await.is_ok() {
+                return Ok(());
+            }
             let queue = self.queue().await?;
             return self
-                .add_rest(rest, queue.length + 1, queue)
+                .add_rest(rest, queue.length + 1, queue, &cue)
                 .await
                 .map_err(|(error, _)| error);
         }
         let start = added.first + added.count;
-        let Err((error, reached)) = self.add_rest(rest, start, queue).await else {
+        let Err((error, reached)) = self.add_rest(rest, start, queue, &cue).await else {
             return Ok(());
         };
         let undone = match reached {
@@ -368,10 +342,9 @@ impl Speaker {
     }
 
     async fn start(&self, cue: &impl Cue) -> Result<(), SpeakerError> {
-        if !cue.is_wanted() {
-            return Ok(());
+        if cue.is_wanted() {
+            self.resume().await?;
         }
-        self.resume().await?;
         if cue.is_wanted() {
             return Ok(());
         }
@@ -533,9 +506,13 @@ impl Speaker {
         items: &[Enqueue],
         mut position: u32,
         mut queue: Queue,
+        cue: &impl Cue,
     ) -> Result<(), (SpeakerError, Option<(u32, Queue)>)> {
         let mut alone = true;
         for batch in items.chunks(BATCH) {
+            if cue.is_replaced() {
+                break;
+            }
             let mut attempt = 1;
             (position, queue) = loop {
                 let at_the_end = position > queue.length;
@@ -656,8 +633,24 @@ impl Speaker {
         added: Range,
         queue: Queue,
     ) -> Result<Found, SpeakerError> {
-        let start = added.first.saturating_sub(1 + NEARBY);
-        let answer = self.browse("Q:0", start, 2 * NEARBY + 1).await?;
+        // A speaker that plays takes long to list many.
+        let found = self.find_among(1, item, added, queue).await;
+        if matches!(found, Err(SpeakerError::QueueChanged)) {
+            return self.find_among(2 * NEARBY + 1, item, added, queue).await;
+        }
+        found
+    }
+
+    /// Looks at `count` tracks around `added`.
+    async fn find_among(
+        &self,
+        count: u32,
+        item: &Enqueue,
+        added: Range,
+        queue: Queue,
+    ) -> Result<Found, SpeakerError> {
+        let start = added.first.saturating_sub(1 + count / 2);
+        let answer = self.browse("Q:0", start, count).await?;
         let now = Queue {
             length: number(&answer, "TotalMatches")?,
             version: number(&answer, "UpdateID")?,

@@ -90,21 +90,98 @@ async fn a_pause_reaches_music_that_is_being_prepared() {
     let track = || play(&[uri("track", 'a')], "sam");
     slow(&home, "RINCON_OFFICE", "AddMultipleURIsToQueue", A_WHILE);
     play_and_pause(&home, OFFICE, track()).await;
-    assert_eq!(home.log(), ["RINCON_OFFICE Pause"], "it never started");
+    assert_eq!(home.log(), [""; 0], "it never started");
     slow(&home, "RINCON_OFFICE", "Play", A_WHILE);
     for start in [track(), Action::Resume] {
         play_and_pause(&home, OFFICE, start).await;
         assert_eq!(
             home.log(),
-            [
-                "RINCON_OFFICE Pause",
-                "RINCON_OFFICE plays from 3",
-                "RINCON_OFFICE Pause"
-            ]
+            ["RINCON_OFFICE plays from 3", "RINCON_OFFICE Pause"]
         );
     }
     home.execute(OFFICE, track()).await.unwrap();
     assert!(home.world.lock().unwrap().rooms["RINCON_OFFICE"].playing);
+}
+
+fn plays(home: &Home) -> (bool, String) {
+    let world = home.world.lock().unwrap();
+    let office = &world.rooms["RINCON_OFFICE"];
+    let letter = |uri: &String| uri.split("track%3a").nth(1).unwrap().chars().next();
+    (
+        office.playing,
+        office.queue.iter().filter_map(letter).collect(),
+    )
+}
+
+/// Clicks on `letters`, one after the other without waiting for the speaker.
+async fn click(home: &Home, letters: &[char]) {
+    let clicks = letters.iter().zip(0..).map(|(letter, before)| async move {
+        tokio::time::sleep(MEANWHILE * before).await;
+        let song = play(&[uri("track", *letter)], "sam");
+        home.execute(OFFICE, song).await.unwrap();
+    });
+    futures::future::join_all(clicks).await;
+}
+
+#[tokio::test]
+async fn the_last_of_several_songs_plays_without_the_ones_before() {
+    let home = quiet().await;
+    click(&home, &['a']).await;
+    assert_eq!(home.log(), ["RINCON_OFFICE plays from 3"]);
+    slow(&home, "RINCON_OFFICE", "AddMultipleURIsToQueue", A_WHILE);
+    click(&home, &['b', 'c', 'd']).await;
+    let once = ["RINCON_OFFICE Pause", "RINCON_OFFICE plays from 3"];
+    assert_eq!(home.log(), once, "the old song ends, and only one starts");
+    assert_eq!(plays(&home), (true, "d".into()));
+}
+
+#[tokio::test]
+async fn nothing_starts_by_itself_after_a_pause() {
+    let home = quiet().await;
+    click(&home, &['a']).await;
+    slow(&home, "RINCON_OFFICE", "AddMultipleURIsToQueue", A_WHILE);
+    let pause = async {
+        tokio::time::sleep(MEANWHILE * 2).await;
+        home.execute(OFFICE, Action::Pause).await.unwrap();
+    };
+    tokio::join!(click(&home, &['b', 'c']), pause);
+    let once = ["RINCON_OFFICE plays from 3", "RINCON_OFFICE Pause"];
+    assert_eq!(home.log(), once);
+    assert_eq!(plays(&home), (false, "c".into()));
+    home.execute(OFFICE, Action::Resume).await.unwrap();
+    assert!(plays(&home).0, "the last song waits for a click on play");
+}
+
+#[tokio::test]
+async fn a_song_does_not_wait_for_a_long_list() {
+    let just_started = A_WHILE;
+    let being_added = Duration::from_millis(1300);
+    for moment in [just_started, being_added] {
+        let home = quiet().await;
+        slow(&home, "RINCON_OFFICE", "AddMultipleURIsToQueue", MEANWHILE);
+        let list = vec![uri("track", 'a'); 60];
+        let song = async {
+            tokio::time::sleep(moment).await;
+            let clicked = Instant::now();
+            click(&home, &['b']).await;
+            clicked.elapsed()
+        };
+        let (list, took) = tokio::join!(home.execute(OFFICE, play(&list, "sam")), song);
+        list.unwrap();
+        assert!(took < Duration::from_millis(600), "{took:?}");
+        assert_eq!(plays(&home), (true, "b".into()));
+    }
+}
+
+#[tokio::test]
+async fn the_old_song_goes_on_when_the_new_one_cannot_play() {
+    let home = quiet().await;
+    click(&home, &['a']).await;
+    home.log();
+    home.world.lock().unwrap().default_account_only = true;
+    let song = play(&[uri("track", 'b')], "kids");
+    home.execute(OFFICE, song).await.unwrap_err();
+    assert_eq!(plays(&home), (true, "a".into()));
 }
 
 #[tokio::test]

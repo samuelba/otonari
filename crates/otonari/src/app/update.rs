@@ -186,8 +186,9 @@ impl App {
         for (output, playback) in reported {
             if let Some(pressed) = self.pressed.get_mut(output) {
                 pressed.reported = playback.status;
-                // A list may still grow long after it has started.
-                if pressed.shown != Status::Loading {
+                // A list may still grow long after it has started. Before that, the old music pauses.
+                let has_started = playback.status == Status::Playing;
+                if pressed.shown != Status::Loading || !has_started {
                     playback.status = pressed.shown;
                 }
             }

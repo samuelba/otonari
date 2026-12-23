@@ -1,7 +1,7 @@
 //! Carries out commands.
 
 use std::collections::VecDeque;
-use std::future::Future;
+use std::future::{Future, pending};
 use std::sync::Arc;
 
 use otonari_core::{
@@ -9,15 +9,14 @@ use otonari_core::{
     ProfileId, Queue, Volume,
 };
 use otonari_sonos::monitor::Changed;
-use otonari_sonos::speaker::Cue;
 use otonari_sonos::transport::Mode;
-use otonari_sonos::{Enqueue, SpeakerError};
+use otonari_sonos::{Account, Cue, Enqueue, SpeakerError};
 use otonari_spotify::{Spotify, SpotifyError, Start};
 
 use crate::EngineError;
 use crate::engine::{Engine, Shared, lock};
 use crate::settings::Person;
-use crate::start::Start as Preparing;
+use crate::start::{Start as Preparing, Turn};
 
 /// The most tracks that come out of albums and playlists.
 const MAX_TRACKS: usize = 500;
@@ -40,15 +39,38 @@ struct RoomCue<'a> {
     leader: &'a DeviceId,
     /// Only if it plays now.
     preparing: Option<Preparing>,
+    turn: Option<Turn>,
+}
+
+impl RoomCue<'_> {
+    fn also(&self) -> Self {
+        Self {
+            preparing: self.preparing.as_ref().map(Preparing::also),
+            turn: self.turn.clone(),
+            ..*self
+        }
+    }
 }
 
 impl Cue for RoomCue<'_> {
     fn is_wanted(&self) -> bool {
-        self.preparing.as_ref().is_none_or(Preparing::is_wanted)
+        self.preparing.as_ref().is_none_or(Preparing::is_wanted) && !self.is_replaced()
+    }
+
+    fn is_replaced(&self) -> bool {
+        self.turn.as_ref().is_some_and(Turn::is_over)
+    }
+
+    async fn replaced(&self) {
+        match &self.turn {
+            Some(turn) => turn.over().await,
+            None => pending().await,
+        }
     }
 
     /// It plays long before the last track is added.
-    fn started(self) {
+    fn started(&mut self) {
+        self.preparing = None;
         self.shared.has_changed(Changed::Room(self.leader.clone()));
     }
 }
@@ -190,10 +212,12 @@ impl Shared {
                 profile,
                 mode,
             } => {
+                let is_now = *mode == PlayMode::Now;
                 let cue = RoomCue {
                     shared: self,
                     leader: leader_id,
-                    preparing: (*mode == PlayMode::Now).then(|| self.starts.begin(&leader.id)),
+                    preparing: is_now.then(|| self.starts.begin(&leader.id)),
+                    turn: is_now.then(|| self.starts.take_turn(&leader.id)),
                 };
                 self.play_on_sonos(room, media, profile.as_ref(), *mode, cue)
                     .await?;
@@ -217,12 +241,8 @@ impl Shared {
                 group.speaker.previous().await?;
             }
             Action::Pause => {
-                // Nothing has to play yet when something is still being prepared.
-                if self.starts.pause(&leader.id) {
-                    group.stay_paused().await?;
-                } else {
-                    group.pause().await?;
-                }
+                self.starts.pause(&leader.id);
+                group.stay_paused().await?;
             }
             Action::Seek { position_ms } => group.seek(*position_ms).await?,
             Action::SetVolume { volume } => self.set_room_volume(room, *volume).await?,
@@ -279,22 +299,52 @@ impl Shared {
         mode: PlayMode,
         cue: RoomCue<'_>,
     ) -> Result<(), EngineError> {
-        let leader = self.group_of(room).await?.leader;
-        let person = self.sonos_person(profile, [room, &leader])?;
-        let account = person
-            .sonos
-            .clone()
-            .ok_or_else(|| EngineError::NotInSonos(person.name.clone()))?;
+        let group = self.group_of(room).await?;
+        let person = self.sonos_person(profile, [room, &group.leader])?;
+        let Some(account) = person.sonos.clone() else {
+            return Err(EngineError::NotInSonos(person.name));
+        };
+        if mode != PlayMode::Now {
+            return self
+                .queue_on_sonos(room, media, &person, &account, mode, cue)
+                .await;
+        }
+        // What was chosen shows at once, and an older speaker is much faster while nothing plays.
+        let was_playing = group.speaker.pause().await.is_ok();
+        let wish = cue.also();
+        let done = self
+            .queue_on_sonos(room, media, &person, &account, mode, cue)
+            .await;
+        if done.is_err()
+            && was_playing
+            && wish.is_wanted()
+            && let Err(error) = group.speaker.resume().await
+        {
+            let error = &error as &dyn std::error::Error;
+            tracing::warn!(error, "the music before could not go on");
+        }
+        done
+    }
+
+    async fn queue_on_sonos(
+        &self,
+        room: &DeviceId,
+        media: &MediaList,
+        person: &Person,
+        account: &Account,
+        mode: PlayMode,
+        cue: RoomCue<'_>,
+    ) -> Result<(), EngineError> {
         let whole = |kind| kind != MediaKind::Artist;
         let media = self.expand(media, &person.id, whole).await?;
         for media in media.as_slice() {
-            Enqueue::new(media, &account).map_err(SpeakerError::from)?;
+            Enqueue::new(media, account).map_err(SpeakerError::from)?;
         }
         let replaces = mode == PlayMode::Now;
         let (group, _adding) = self.ready_group_for(room, account.serial, replaces).await?;
         let speaker = &group.speaker;
         speaker
-            .play(&group.leader, &media, &account, mode, cue)
+            .play(&group.leader, &media, account, mode, cue)
             .await?;
         Ok(())
     }
