@@ -7,18 +7,20 @@ use std::time::Duration;
 
 use otonari_core::DeviceId;
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use crate::events::{Listener, Subscriber};
 use crate::rendering::RenderingChange;
 use crate::speaker::PORT;
 use crate::topology::Room;
 use crate::transport::TransportChange;
-use crate::watcher::{News, Subject, Watcher};
+use crate::watcher::{News, Nudge, Subject, Watcher};
 use crate::{Network, Speaker, SpeakerError, discovery};
 
 const DISCOVERY: Duration = Duration::from_millis(1500);
 const BACKLOG: usize = 64;
+/// How long speakers get to end the subscriptions.
+const GOODBYE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Update {
@@ -50,6 +52,10 @@ pub struct Timing {
     /// cannot reach us and is polled.
     pub silence: Duration,
     pub poll: Duration,
+    /// How often a speaker is asked although it sends events, because they can be late.
+    pub check: Duration,
+    /// A speaker is left alone for this long after each answer.
+    pub gap: Duration,
     pub renew: Duration,
     pub retry: Duration,
 }
@@ -59,6 +65,8 @@ impl Default for Timing {
         Self {
             silence: Duration::from_secs(5),
             poll: Duration::from_secs(2),
+            check: Duration::from_secs(10),
+            gap: Duration::from_millis(400),
             renew: Duration::from_secs(120),
             retry: Duration::from_secs(10),
         }
@@ -77,38 +85,41 @@ enum Interrupted {
     Closed,
 }
 
-/// Runs until `updates` is closed.
-pub async fn run(network: Network, config: Config, updates: mpsc::Sender<Update>) {
+/// What a command may have changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Changed {
+    Room(DeviceId),
+    /// Only how loud the room is.
+    Volume(DeviceId),
+    Groups,
+}
+
+/// Runs until `updates` is closed, and then tells the speakers to send no more events. Asks at once
+/// about what comes from `changes`.
+pub async fn run(
+    network: Network,
+    config: Config,
+    updates: mpsc::Sender<Update>,
+    changes: mpsc::UnboundedReceiver<Changed>,
+) {
+    let (running, mut ended) = mpsc::channel(1);
     let mut household = Household {
         network,
         config,
-        updates,
+        updates: updates.clone(),
+        changes,
+        running,
         rooms: Vec::new(),
         watched: BTreeMap::new(),
         started: 0,
     };
-    loop {
-        let Err(error) = household.follow().await;
-        household.watched.clear();
-        match error {
-            Interrupted::Closed => return,
-            // Another room may still answer, so the rooms stay until none does.
-            Interrupted::Lost(_) => tracing::info!(
-                error = &error as &dyn std::error::Error,
-                "asking another Sonos speaker"
-            ),
-            _ => {
-                tracing::warn!(
-                    error = &error as &dyn std::error::Error,
-                    "lost the Sonos household, trying again"
-                );
-                if household.set_rooms(Vec::new(), None).await.is_err() {
-                    return;
-                }
-                sleep(household.config.timing.retry).await;
-            }
-        }
+    tokio::select! {
+        () = updates.closed() => {}
+        () = household.keep_following() => {}
     }
+    drop(household);
+    // Until the last watcher has said goodbye.
+    let _ = timeout(GOODBYE, ended.recv()).await;
 }
 
 /// What a watcher found out, and which one.
@@ -123,6 +134,7 @@ pub struct Report {
 struct Watched {
     address: SocketAddr,
     watcher: u64,
+    nudge: mpsc::UnboundedSender<Nudge>,
     _stop: oneshot::Sender<Infallible>,
 }
 
@@ -136,12 +148,41 @@ struct Household {
     network: Network,
     config: Config,
     updates: mpsc::Sender<Update>,
+    changes: mpsc::UnboundedReceiver<Changed>,
+    /// Every watcher has a copy while it runs.
+    running: mpsc::Sender<Infallible>,
     rooms: Vec<Room>,
     watched: BTreeMap<DeviceId, Watched>,
     started: u64,
 }
 
 impl Household {
+    /// Returns when nobody wants the updates any more.
+    async fn keep_following(&mut self) {
+        loop {
+            let Err(error) = self.follow().await;
+            self.watched.clear();
+            match error {
+                Interrupted::Closed => return,
+                // Another room may still answer, so the rooms stay until none does.
+                Interrupted::Lost(_) => tracing::info!(
+                    error = &error as &dyn std::error::Error,
+                    "asking another Sonos speaker"
+                ),
+                _ => {
+                    tracing::warn!(
+                        error = &error as &dyn std::error::Error,
+                        "lost the Sonos household, trying again"
+                    );
+                    if self.set_rooms(Vec::new(), None).await.is_err() {
+                        return;
+                    }
+                    sleep(self.config.timing.retry).await;
+                }
+            }
+        }
+    }
+
     async fn follow(&mut self) -> Result<Infallible, Interrupted> {
         let (first, rooms) = self.find().await?;
         let listener = Listener::start(
@@ -160,7 +201,18 @@ impl Household {
         loop {
             let report = tokio::select! {
                 report = reports.recv() => report.ok_or(Interrupted::Closed)?,
-                () = self.updates.closed() => return Err(Interrupted::Closed),
+                Some(changed) = self.changes.recv() => {
+                    let (watched, nudge) = match &changed {
+                        Changed::Room(room) => (self.watched.get(room), Nudge::Command),
+                        Changed::Volume(room) => (self.watched.get(room), Nudge::Volume),
+                        Changed::Groups => (Some(&groups), Nudge::Command),
+                    };
+                    if let Some(watched) = watched {
+                        // Fails only when the watcher has just ended.
+                        let _ = watched.nudge.send(nudge);
+                    }
+                    continue;
+                }
             };
             match report.news {
                 News::Groups(rooms) if report.from == groups.watcher => {
@@ -237,16 +289,24 @@ impl Household {
         self.started += 1;
         let (stop, stopped) = oneshot::channel();
         let address = speaker.address();
+        let (nudge, nudges) = mpsc::unbounded_channel();
         let watcher = Watcher::new(
             speaker,
             subject,
             links.subscriber.clone(),
             self.config.timing,
+            nudges,
         );
-        tokio::spawn(watcher.run(self.started, links.reports.clone(), stopped));
+        let running = self.running.clone();
+        let watching = watcher.run(self.started, links.reports.clone(), stopped);
+        tokio::spawn(async move {
+            watching.await;
+            drop(running);
+        });
         Watched {
             address,
             watcher: self.started,
+            nudge,
             _stop: stop,
         }
     }

@@ -9,6 +9,9 @@ use otonari_sonos::transport::TransportChange;
 
 use crate::Settings;
 
+/// Speakers tell the position in whole seconds, and need a moment to do so.
+const ROUNDING_MS: u64 = 1500;
+
 pub fn events(state: &State, settings: &Settings, update: Update, now_ms: u64) -> Vec<Event> {
     match update {
         Update::Rooms(rooms) => rooms_changed(state, &settings.rooms, &rooms),
@@ -86,13 +89,40 @@ fn played(
     };
     let item = change.item.unwrap_or_else(|| old.item.clone());
     let same = item == old.item;
+    let expected = if same { old.position_at(now_ms) } else { 0 };
+    let position_ms = position_ms.filter(|told| !same || told.abs_diff(expected) > ROUNDING_MS);
     Playback {
         status: change.status.unwrap_or(old.status),
-        position_ms: position_ms.unwrap_or(if same { old.position_at(now_ms) } else { 0 }),
+        position_ms: position_ms.unwrap_or(expected),
         measured_at_ms: now_ms,
         shuffle: change.mode.map_or(old.shuffle, |mode| mode.shuffle),
         repeat: change.mode.map_or(old.repeat, |mode| mode.repeat),
         item,
         profile,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use otonari_core::Status;
+
+    use super::*;
+
+    #[test]
+    fn the_position_runs_smoothly_and_still_jumps() {
+        let old = Playback {
+            status: Status::Playing,
+            position_ms: 40_700,
+            measured_at_ms: 1000,
+            ..Playback::default()
+        };
+        let told = |position_ms| {
+            let change = TransportChange::default();
+            let now = played(&old, &Settings::default(), change, Some(position_ms), 2000);
+            now.position_ms
+        };
+        assert_eq!(told(41_000), 41_700, "only rounded");
+        assert_eq!(told(90_000), 90_000);
+        assert_eq!(told(0), 0);
     }
 }

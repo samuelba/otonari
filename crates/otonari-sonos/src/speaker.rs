@@ -8,6 +8,7 @@ use std::time::Duration;
 use otonari_core::{DeviceId, MediaList, MediaUri, PlayMode, Volume};
 use reqwest::Method;
 use tokio::sync::Mutex;
+use tokio::time::sleep;
 
 use crate::enqueue::EnqueueError;
 use crate::favorites::{self, LinkedAccount};
@@ -30,8 +31,11 @@ const START_TIMEOUT: Duration = Duration::from_secs(20);
 /// A speaker looks every track up before it answers, about 80 ms each. Giving up early would leave
 /// tracks nobody checked.
 const QUEUE_TIMEOUT: Duration = Duration::from_secs(30);
-/// The most a speaker is known to accept at once. It refuses 50.
-const BATCH: usize = 16;
+/// A speaker accepts 16 at once and refuses 50. With more, an older one answers nobody for
+/// seconds, not even a pause.
+const BATCH: usize = 6;
+/// How long a speaker gets to start the music before the rest of a list keeps it busy.
+const SETTLES: Duration = Duration::from_secs(1);
 /// How much of a queue to read at once.
 const PAGE: u32 = 200;
 /// Where a room plays its queue from, followed by its ID.
@@ -44,6 +48,8 @@ const LONGEST_SLEEP: u16 = 24 * 60 - 1;
 const NEARBY: u32 = 50;
 /// The speaker's answer to a change based on an old look at the queue.
 const OUTDATED: u16 = 1028;
+/// The answer to a pause when nothing plays.
+const NOT_PLAYING: u16 = 701;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SpeakerError {
@@ -88,6 +94,22 @@ struct Found {
     tracks: Range,
     queue: Queue,
     serial: Option<u32>,
+}
+
+/// Whoever has music start, and may change their mind while it is being prepared.
+pub trait Cue {
+    fn is_wanted(&self) -> bool;
+    /// The music plays, or would if it was still wanted.
+    fn started(self);
+}
+
+/// Always wanted.
+impl Cue for () {
+    fn is_wanted(&self) -> bool {
+        true
+    }
+
+    fn started(self) {}
 }
 
 /// Clones share a lock, so that two lists queued at once do not get mixed.
@@ -291,13 +313,15 @@ impl Speaker {
     /// Plays or queues `media` from `account`. `id` is this speaker's own ID.
     ///
     /// The first item is queued and its account checked before anything else changes, so a wrong
-    /// account leaves the queue as it was. It then plays while the others are still being added.
+    /// account leaves the queue as it was. It then plays while the others are still being added,
+    /// unless `cue` says otherwise.
     pub async fn play(
         &self,
         id: &DeviceId,
         media: &MediaList,
         account: &Account,
         mode: PlayMode,
+        cue: impl Cue,
     ) -> Result<(), SpeakerError> {
         // Refuses what Sonos cannot queue before the queue is touched.
         let items = media
@@ -315,10 +339,12 @@ impl Speaker {
             let start = start.to_string();
             self.transport("Seek", &[("Unit", "TRACK_NR"), ("Target", &start)])
                 .await?;
-            self.resume().await?;
+            self.start(&cue).await?;
+            cue.started();
             if rest.is_empty() {
                 return Ok(());
             }
+            sleep(SETTLES).await;
             let queue = self.queue().await?;
             return self
                 .add_rest(rest, queue.length + 1, queue)
@@ -338,6 +364,25 @@ impl Speaker {
         };
         self.report_leftovers(undone);
         Err(error)
+    }
+
+    async fn start(&self, cue: &impl Cue) -> Result<(), SpeakerError> {
+        if !cue.is_wanted() {
+            return Ok(());
+        }
+        self.resume().await?;
+        if cue.is_wanted() {
+            return Ok(());
+        }
+        self.stay_paused().await
+    }
+
+    /// Pauses what plays, if anything does.
+    pub async fn stay_paused(&self) -> Result<(), SpeakerError> {
+        match self.pause().await {
+            Err(SpeakerError::Soap(SoapError::Refused(NOT_PLAYING))) => Ok(()),
+            paused => paused,
+        }
     }
 
     /// Learns the `sn` behind `token` without a sound: queues `track`, looks, and removes it.
@@ -374,11 +419,14 @@ impl Speaker {
 
     /// Asks for everything events would tell.
     pub async fn look(&self, room: DeviceId) -> Result<[Update; 2], SpeakerError> {
-        let state = self.transport("GetTransportInfo", &[]).await?;
-        let settings = self.transport("GetTransportSettings", &[]).await?;
-        let position = self.transport("GetPositionInfo", &[]).await?;
-        let volume = self.rendering("GetVolume", &[]).await?;
-        let muted = self.rendering("GetMute", &[]).await?;
+        // A busy speaker makes each of them wait, so they wait together.
+        let (state, settings, position, volume, muted) = tokio::try_join!(
+            self.transport("GetTransportInfo", &[]),
+            self.transport("GetTransportSettings", &[]),
+            self.transport("GetPositionInfo", &[]),
+            self.rendering("GetVolume", &[]),
+            self.rendering("GetMute", &[]),
+        )?;
         let get =
             |answer: &Answer, name| answer.get(name).filter(|value| !value.is_empty()).cloned();
         let track_uri = get(&position, "TrackURI");

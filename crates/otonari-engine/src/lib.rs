@@ -12,6 +12,7 @@ mod play;
 pub mod settings;
 mod setup;
 mod sonos;
+mod start;
 pub mod store;
 
 pub use engine::{Config, Engine};

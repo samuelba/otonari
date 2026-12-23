@@ -11,17 +11,21 @@ use axum::extract::State;
 use axum::http::{Request, Response, StatusCode};
 use otonari_core::{DeviceId, Status, Volume};
 use otonari_sonos::Network;
-use otonari_sonos::monitor::{Config, Timing, Update, run};
+use otonari_sonos::monitor::{Changed, Config, Timing, Update, run};
 use otonari_sonos::topology::Room;
-use tokio::sync::mpsc::{Receiver, channel};
+use tokio::sync::mpsc::{Receiver, UnboundedSender, channel, unbounded_channel};
 use tokio::time::{sleep, timeout};
 
 const SOON: Duration = Duration::from_secs(5);
 const LONG: Duration = Duration::from_secs(60);
 const SERVICES: [&str; 2] = ["AVTransport", "RenderingControl"];
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Behaviour {
+    /// What the speaker says when it is asked.
+    status: &'static str,
+    volume: u8,
+    groups: Vec<(&'static str, &'static str)>,
     /// The service whose subscriptions are refused, or `/` for all.
     refuses: Option<&'static str>,
     /// Waits this long before every answer.
@@ -36,6 +40,26 @@ struct Behaviour {
     callbacks: Vec<(String, String)>,
     renewals: BTreeMap<String, usize>,
     cancelled: usize,
+}
+
+impl Default for Behaviour {
+    fn default() -> Self {
+        Self {
+            status: "PLAYING",
+            volume: 17,
+            groups: BOTH.to_vec(),
+            refuses: None,
+            delay: Duration::ZERO,
+            position_delays: Vec::new(),
+            forgets: false,
+            looks: 0,
+            looks_at_once: 0,
+            most_looks_at_once: 0,
+            callbacks: Vec::new(),
+            renewals: BTreeMap::new(),
+            cancelled: 0,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -71,6 +95,17 @@ fn transport(state: &str) -> String {
 impl Fake {
     fn set<T>(&self, change: impl FnOnce(&mut Behaviour) -> T) -> T {
         change(&mut self.behaviour.lock().unwrap())
+    }
+
+    /// Changes the volume, and says so.
+    async fn turn(&self, percent: u8) {
+        self.set(|behaviour| behaviour.volume = percent);
+        self.notify("RenderingControl", volume(percent)).await;
+    }
+
+    async fn regroup(&self, groups: &[(&'static str, &'static str)]) {
+        self.set(|behaviour| behaviour.groups = groups.to_vec());
+        self.notify("ZoneGroupTopology", self.groups(groups)).await;
     }
 
     fn groups(&self, members: &[(&str, &str)]) -> String {
@@ -172,12 +207,18 @@ async fn answer(State(fake): State<Arc<Fake>>, request: Request<Body>) -> Respon
                 Duration::ZERO
             });
             sleep(delay + extra).await;
+            let (status, volume, groups) = fake.set(|behaviour| {
+                let groups = behaviour.groups.clone();
+                (behaviour.status, behaviour.volume, groups)
+            });
+            let status = format!("<CurrentTransportState>{status}</CurrentTransportState>");
+            let volume = format!("<CurrentVolume>{volume}</CurrentVolume>");
             let values = match action {
-                "GetZoneGroupState" => return Response::new(Body::from(fake.groups(&BOTH))),
-                "GetTransportInfo" => "<CurrentTransportState>PLAYING</CurrentTransportState>",
+                "GetZoneGroupState" => return Response::new(Body::from(fake.groups(&groups))),
+                "GetTransportInfo" => &status,
                 "GetTransportSettings" => "<PlayMode>NORMAL</PlayMode>",
                 "GetPositionInfo" => "<TrackURI/><TrackMetaData/><RelTime>0:00:42</RelTime>",
-                "GetVolume" => "<CurrentVolume>17</CurrentVolume>",
+                "GetVolume" => &volume,
                 _ => {
                     fake.set(|behaviour| {
                         behaviour.looks_at_once = behaviour.looks_at_once.saturating_sub(1);
@@ -195,6 +236,8 @@ async fn answer(State(fake): State<Arc<Fake>>, request: Request<Body>) -> Respon
 const TIMING: Timing = Timing {
     silence: Duration::from_millis(50),
     poll: Duration::from_millis(50),
+    check: LONG,
+    gap: Duration::ZERO,
     renew: Duration::from_millis(100),
     retry: Duration::from_millis(50),
 };
@@ -212,6 +255,8 @@ struct Home {
     a: Arc<Fake>,
     b: Arc<Fake>,
     updates: Receiver<Update>,
+    changes: UnboundedSender<Changed>,
+    monitor: tokio::task::JoinHandle<()>,
     servers: [tokio::task::JoinHandle<()>; 2],
 }
 
@@ -240,11 +285,15 @@ async fn start(timing: Timing, prepare: impl FnOnce(&Fake, &Fake)) -> Home {
     }
     let seed = addresses.lock().unwrap()[0];
     let (sender, updates) = channel(64);
-    tokio::spawn(run(Network::new().unwrap(), config(seed, timing), sender));
+    let (changes, changed) = unbounded_channel();
+    let network = Network::new().unwrap();
+    let monitor = tokio::spawn(run(network, config(seed, timing), sender, changed));
     Home {
         a,
         b,
         updates,
+        changes,
+        monitor,
         servers: servers.try_into().unwrap(),
     }
 }
@@ -325,29 +374,136 @@ async fn events_arrive_with_a_position() {
     let mut home = start(events_only(), |_, _| {}).await;
     assert_eq!(home.wait_for(rooms).await.len(), 2);
     home.subscribed().await;
+    home.a.set(|behaviour| behaviour.status = "PAUSED_PLAYBACK");
     home.a
         .notify("AVTransport", transport("PAUSED_PLAYBACK"))
         .await;
     let (room, status, position) = home.wait_for(status).await;
     assert_eq!(room.as_str(), home.a.id);
     assert_eq!((status, position), (Status::Paused, Some(42_000)));
-    home.b.notify("RenderingControl", volume(33)).await;
+    home.b.turn(33).await;
     home.wait_for(loudness("RINCON_B", 33)).await;
 }
 
 #[tokio::test]
-async fn events_stay_in_order_when_the_first_takes_longer() {
-    let mut home = start(events_only(), |a, _| {
-        a.set(|behaviour| behaviour.position_delays = vec![Duration::from_millis(300)]);
-    })
-    .await;
+async fn a_late_event_does_not_bring_back_the_past() {
+    let mut home = start(events_only(), |_, _| {}).await;
     home.subscribed().await;
-    home.a.notify("AVTransport", transport("PLAYING")).await;
     home.a
         .notify("AVTransport", transport("PAUSED_PLAYBACK"))
         .await;
     assert_eq!(home.wait_for(status).await.1, Status::Playing);
+}
+
+#[tokio::test]
+async fn an_event_counts_when_the_speaker_does_not_answer() {
+    let mut home = start(events_only(), |a, _| {
+        a.set(|behaviour| behaviour.position_delays = vec![LONG]);
+    })
+    .await;
+    home.subscribed().await;
+    home.a
+        .notify("AVTransport", transport("PAUSED_PLAYBACK"))
+        .await;
+    let (_, status, position) = home.wait_for(status).await;
+    assert_eq!((status, position), (Status::Paused, None));
+}
+
+#[tokio::test]
+async fn a_command_shows_without_an_event() {
+    let mut home = start(events_only(), |_, _| {}).await;
+    home.wait_for(rooms).await;
+    home.subscribed().await;
+    home.b.set(|behaviour| behaviour.status = "PAUSED_PLAYBACK");
+    let room = home.b.id.parse().unwrap();
+    home.changes.send(Changed::Room(room)).unwrap();
     assert_eq!(home.wait_for(status).await.1, Status::Paused);
+    // Starting takes a moment.
+    home.b.set(|behaviour| behaviour.status = "PLAYING");
+    let playing = |update| status(update).filter(|(_, status, _)| *status == Status::Playing);
+    home.wait_for(playing).await;
+    let together = vec![("RINCON_A", "RINCON_A"), ("RINCON_B", "RINCON_A")];
+    home.a.set(|behaviour| behaviour.groups = together);
+    home.changes.send(Changed::Groups).unwrap();
+    let rooms = home.wait_for(rooms).await;
+    assert_eq!(rooms[1].coordinator.as_str(), "RINCON_A");
+}
+
+#[tokio::test]
+async fn a_change_shows_even_when_its_event_is_lost() {
+    let timing = Timing {
+        check: Duration::from_millis(100),
+        ..events_only()
+    };
+    let mut home = start(timing, |_, _| {}).await;
+    home.subscribed().await;
+    home.b.set(|behaviour| behaviour.volume = 29);
+    home.wait_for(loudness("RINCON_B", 29)).await;
+}
+
+#[tokio::test]
+async fn speakers_are_told_when_nobody_listens_any_more() {
+    let home = start(events_only(), |_, _| {}).await;
+    home.subscribed().await;
+    drop(home.updates);
+    timeout(SOON, home.monitor).await.expect("ends").unwrap();
+    let cancelled = |fake: &Fake| fake.set(|behaviour| behaviour.cancelled);
+    assert_eq!((cancelled(&home.a), cancelled(&home.b)), (3, 2));
+}
+
+#[tokio::test]
+async fn no_subscription_is_forgotten_while_it_is_made_or_renewed() {
+    let delay = Duration::from_millis(300);
+    let counts = |fake: &Fake| fake.set(|one| (one.callbacks.len(), one.cancelled));
+    let mut home = start(events_only(), |_, b| b.set(|one| one.delay = delay)).await;
+    home.wait_for(rooms).await;
+    sleep(delay / 3).await;
+    drop(home.updates);
+    timeout(SOON, home.monitor).await.expect("ends").unwrap();
+    assert_eq!(counts(&home.b), (2, 2), "while they are made");
+
+    let home = start(TIMING, |_, _| {}).await;
+    home.subscribed().await;
+    home.b.set(|one| one.delay = delay);
+    // Renewing takes most of the time now.
+    sleep(delay).await;
+    drop(home.updates);
+    timeout(SOON, home.monitor).await.expect("ends").unwrap();
+    assert_eq!(counts(&home.b), (2, 2), "while they are renewed");
+}
+
+#[tokio::test]
+async fn turning_the_volume_asks_only_now_and_then() {
+    let mut home = start(events_only(), |_, _| {}).await;
+    home.wait_for(rooms).await;
+    home.subscribed().await;
+    let room: DeviceId = home.b.id.parse().unwrap();
+    for percent in 20..60 {
+        home.b.set(|behaviour| behaviour.volume = percent);
+        home.changes.send(Changed::Volume(room.clone())).unwrap();
+        sleep(Duration::from_millis(15)).await;
+    }
+    home.wait_for(loudness("RINCON_B", 59)).await;
+    let looks = home.b.set(|behaviour| behaviour.looks);
+    assert!(looks <= 3, "{looks}");
+}
+
+#[tokio::test]
+async fn many_events_ask_only_now_and_then() {
+    let timing = Timing {
+        gap: Duration::from_millis(200),
+        ..events_only()
+    };
+    let mut home = start(timing, |_, _| {}).await;
+    home.wait_for(rooms).await;
+    home.subscribed().await;
+    for percent in 20..60 {
+        home.b.turn(percent).await;
+        sleep(Duration::from_millis(10)).await;
+    }
+    home.wait_for(loudness("RINCON_B", 59)).await;
+    let looks = home.b.set(|behaviour| behaviour.looks);
+    assert!(looks <= 6, "{looks}");
 }
 
 #[tokio::test]
@@ -355,10 +511,8 @@ async fn regrouping_shows_at_once() {
     let mut home = start(events_only(), |_, _| {}).await;
     home.wait_for(rooms).await;
     home.subscribed().await;
-    let grouped = home
-        .a
-        .groups(&[("RINCON_A", "RINCON_A"), ("RINCON_B", "RINCON_A")]);
-    home.a.notify("ZoneGroupTopology", grouped).await;
+    let together = [("RINCON_A", "RINCON_A"), ("RINCON_B", "RINCON_A")];
+    home.a.regroup(&together).await;
     let rooms = home.wait_for(rooms).await;
     assert!(
         rooms
@@ -373,8 +527,7 @@ async fn a_room_that_leaves_is_let_go() {
     let mut home = start(events_only(), |_, _| {}).await;
     home.wait_for(rooms).await;
     home.subscribed().await;
-    let alone = home.a.groups(&[("RINCON_A", "RINCON_A")]);
-    home.a.notify("ZoneGroupTopology", alone).await;
+    home.a.regroup(&[("RINCON_A", "RINCON_A")]).await;
     assert_eq!(home.wait_for(rooms).await.len(), 1);
     until(|| home.b.set(|behaviour| behaviour.cancelled == 2)).await;
 }
@@ -396,7 +549,7 @@ async fn forged_and_broken_events_change_nothing() {
     for service in ["AVTransport", "RenderingControl", "ZoneGroupTopology"] {
         home.a.notify(service, "<broken".into()).await;
     }
-    home.a.notify("RenderingControl", volume(5)).await;
+    home.a.turn(5).await;
     let arrived = loudness("RINCON_A", 5);
     home.wait_for(|update| {
         assert!(
@@ -433,7 +586,7 @@ async fn a_speaker_that_forgot_us_is_subscribed_again() {
     home.b.set(|behaviour| behaviour.forgets = true);
     until(|| home.b.set(|behaviour| behaviour.callbacks.len() >= 4)).await;
     home.b.set(|behaviour| behaviour.forgets = false);
-    home.b.notify("RenderingControl", volume(44)).await;
+    home.b.turn(44).await;
     home.wait_for(loudness("RINCON_B", 44)).await;
 }
 
@@ -448,7 +601,7 @@ async fn one_refused_service_is_polled_and_tried_again() {
     home.wait_for(loudness("RINCON_B", 17)).await;
     home.b.set(|behaviour| behaviour.refuses = None);
     until(|| home.b.set(|behaviour| behaviour.callbacks.len() >= 2)).await;
-    home.b.notify("RenderingControl", volume(44)).await;
+    home.b.turn(44).await;
     home.wait_for(loudness("RINCON_B", 44)).await;
 }
 
@@ -481,7 +634,7 @@ async fn a_slow_room_is_asked_once_at_a_time_and_holds_up_nobody() {
     until(|| home.b.set(|behaviour| behaviour.looks >= 1)).await;
     let updates = async {
         for percent in 50..60 {
-            home.a.notify("RenderingControl", volume(percent)).await;
+            home.a.turn(percent).await;
             home.wait_for(loudness("RINCON_A", percent)).await;
         }
     };
@@ -513,8 +666,20 @@ async fn another_room_takes_over_when_the_first_is_gone() {
 async fn a_missing_household_is_reported() {
     let (sender, mut updates) = channel(8);
     let nobody = "127.0.0.1:1".parse().unwrap();
-    let task = tokio::spawn(run(Network::new().unwrap(), config(nobody, TIMING), sender));
+    let task = tokio::spawn(run(
+        Network::new().unwrap(),
+        config(
+            nobody,
+            Timing {
+                retry: LONG,
+                ..TIMING
+            },
+        ),
+        sender,
+        unbounded_channel().1,
+    ));
     assert_eq!(wait_for(&mut updates, rooms).await, []);
     drop(updates);
-    timeout(SOON, task).await.expect("stops").unwrap();
+    let at_once = Duration::from_secs(1);
+    timeout(at_once, task).await.expect("stops").unwrap();
 }

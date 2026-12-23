@@ -54,10 +54,11 @@ fn main() -> anyhow::Result<()> {
     let _inside = runtime.enter();
     let engine = Engine::start(Config::new(store)).context("cannot start")?;
     let link = if cli.look_only {
-        link::Link::only_looking(engine)
+        link::Link::only_looking(engine.clone())
     } else {
-        link::Link::new(engine)
+        link::Link::new(engine.clone())
     };
-    app::run(link, folder.join("window.json"))?;
-    Ok(())
+    let done = app::run(link, folder.join("window.json"));
+    runtime.block_on(engine.close());
+    Ok(done?)
 }

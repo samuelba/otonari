@@ -8,7 +8,7 @@ use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use otonari_core::{DeviceId, Event, Output, OutputId, ProfileId, State};
-use otonari_sonos::monitor::{self, Timing, Update};
+use otonari_sonos::monitor::{self, Changed, Timing, Update};
 use otonari_sonos::{Network, Speaker};
 use otonari_spotify::{Endpoints, Spotify, SpotifyError};
 use tokio::sync::{Notify, broadcast, mpsc};
@@ -17,6 +17,7 @@ use tokio::task::{AbortHandle, JoinHandle};
 use crate::limit::Limits;
 use crate::logins::Logins;
 use crate::settings::Person;
+use crate::start::Starts;
 use crate::{EngineError, Settings, Store, connect, sonos};
 
 /// A client that falls further behind asks for a new snapshot.
@@ -45,15 +46,19 @@ impl Config {
 #[derive(Debug, Clone)]
 pub struct Engine {
     pub(crate) shared: Arc<Shared>,
-    _background: Arc<Background>,
+    background: Arc<Background>,
 }
 
 #[derive(Debug)]
-struct Background(Vec<JoinHandle<()>>);
+struct Background {
+    sonos: Mutex<Option<JoinHandle<()>>>,
+    others: Vec<JoinHandle<()>>,
+}
 
 impl Drop for Background {
     fn drop(&mut self) {
-        self.0.iter().for_each(JoinHandle::abort);
+        // Following Sonos ends by itself without the others.
+        self.others.iter().for_each(JoinHandle::abort);
     }
 }
 
@@ -74,9 +79,12 @@ pub(crate) struct Shared {
     /// Which accounts see a Connect device.
     pub devices: Mutex<BTreeMap<DeviceId, Vec<ProfileId>>>,
     pub limits: Limits,
+    pub starts: Starts,
     sleep_timers: Mutex<BTreeMap<OutputId, SleepTimer>>,
     /// Asks for news about Connect devices.
     pub look: Notify,
+    /// Asks for news about Sonos rooms.
+    changed: mpsc::UnboundedSender<Changed>,
 }
 
 /// Runs until dropped.
@@ -108,7 +116,9 @@ impl Engine {
             event_address: settings.sonos.event_address,
             timing: config.sonos,
         };
+        let (changed, changes) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
+            changed,
             store: config.store,
             endpoints: config.spotify,
             http: reqwest::Client::new(),
@@ -121,20 +131,24 @@ impl Engine {
             speakers: Mutex::default(),
             devices: Mutex::default(),
             limits: Limits::default(),
+            starts: Starts::default(),
             sleep_timers: Mutex::default(),
             look: Notify::new(),
         });
         shared.log_everybody_in();
         shared.publish_profiles();
         let (sender, updates) = mpsc::channel(64);
-        let tasks = vec![
-            tokio::spawn(monitor::run(network, household, sender)),
+        let sonos = tokio::spawn(monitor::run(network, household, sender, changes));
+        let others = vec![
             tokio::spawn(shared.clone().follow_sonos(updates)),
             tokio::spawn(connect::follow(shared.clone())),
         ];
         Ok(Self {
             shared,
-            _background: Arc::new(Background(tasks)),
+            background: Arc::new(Background {
+                sonos: Mutex::new(Some(sonos)),
+                others,
+            }),
         })
     }
 
@@ -144,6 +158,16 @@ impl Engine {
         let events = self.shared.events.subscribe();
         self.shared.look.notify_one();
         (state.snapshot(now_ms()), events)
+    }
+
+    /// Tells the speakers that nobody listens any more. Otherwise they keep trying for minutes, which
+    /// holds up their events for everybody else.
+    pub async fn close(&self) {
+        self.background.others.iter().for_each(JoinHandle::abort);
+        let sonos = lock(&self.background.sonos).take();
+        if let Some(sonos) = sonos {
+            let _ = sonos.await;
+        }
     }
 
     pub fn state(&self) -> State {
@@ -177,6 +201,12 @@ impl Shared {
             // Fails only when nobody listens.
             let _ = self.events.send(event);
         }
+    }
+
+    /// Has the rooms asked about what a command did.
+    pub fn has_changed(&self, changed: Changed) {
+        // Fails only when the engine is closing.
+        let _ = self.changed.send(changed);
     }
 
     pub fn has_listeners(&self) -> bool {

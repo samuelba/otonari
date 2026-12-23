@@ -13,7 +13,7 @@ use otonari_core::{
 use super::art::{self, Key as CoverKey};
 use super::shelf::Shelf;
 use super::style::Look;
-use super::{App, CONTENT, Message, Page, Place, SEARCH, Seek, Turning, now_ms};
+use super::{App, CONTENT, Message, Page, Place, Pressed, SEARCH, Seek, Turning, now_ms};
 use crate::desktop::mpris::{Control, Shown};
 use crate::link::Link;
 
@@ -67,7 +67,7 @@ impl App {
 
     fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Told(event) => self.told(event),
+            Message::Told(event) => self.reported(event),
             Message::Go(page) => return self.go(page),
             Message::Back => return self.back(),
             Message::View(viewer) => {
@@ -107,7 +107,8 @@ impl App {
             },
             Message::PlayPause => return self.play_pause(),
             Message::Do(output, action) => return self.execute(output, action),
-            Message::Done(done) => {
+            Message::Done(command, done) => {
+                self.settle(command, done.is_ok());
                 match done {
                     Ok(None) => {}
                     Ok(Some(text)) | Err(text) => self.say(text),
@@ -163,6 +164,51 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    fn reported(&mut self, mut event: Event) {
+        self.hold(&mut event);
+        self.told(event);
+    }
+
+    /// Keeps what was pressed on the screen while rooms report what they did before.
+    fn hold(&mut self, event: &mut Event) {
+        let reported = match event {
+            Event::PlaybackChanged { output, playback } => vec![(&*output, playback)],
+            Event::OutputChanged { output } => vec![(&output.id, &mut output.playback)],
+            Event::Snapshot { outputs, .. } => {
+                let outputs = outputs.iter_mut();
+                outputs.map(|one| (&one.id, &mut one.playback)).collect()
+            }
+            _ => return,
+        };
+        for (output, playback) in reported {
+            if let Some(pressed) = self.pressed.get_mut(output) {
+                pressed.reported = playback.status;
+                // A list may still grow long after it has started.
+                if pressed.shown != Status::Loading {
+                    playback.status = pressed.shown;
+                }
+            }
+        }
+    }
+
+    /// After `command` was carried out, or failed and changed nothing.
+    fn settle(&mut self, command: u64, is_done: bool) {
+        let mut pressed = self.pressed.iter();
+        let Some((output, _)) = pressed.find(|(_, one)| one.command == command) else {
+            return;
+        };
+        let output = output.clone();
+        if let Some(pressed) = self.pressed.remove(&output).filter(|_| !is_done)
+            && let Some(room) = self.state.outputs().get(&output)
+        {
+            let playback = Playback {
+                status: pressed.reported,
+                ..room.playback.clone()
+            };
+            self.told(Event::PlaybackChanged { output, playback });
+        }
     }
 
     fn told(&mut self, event: Event) {
@@ -382,9 +428,34 @@ impl App {
             Action::CancelSleepTimer => Some(format!("{room} keeps playing")),
             _ => None,
         };
+        self.commands += 1;
+        let id = self.commands;
+        // Shown at once, because a speaker can take seconds to answer.
+        let status = match action {
+            Action::Pause => Some(Status::Paused),
+            Action::Resume => Some(Status::Playing),
+            Action::Play {
+                mode: PlayMode::Now,
+                ..
+            } => Some(Status::Loading),
+            _ => None,
+        };
+        if let Some(status) = status.filter(|_| self.link.can_change()) {
+            if let Some(leader) = self.state.leader(&output) {
+                let before = self.pressed.get(&leader.id);
+                let reported = before.map_or(leader.playback.status, |before| before.reported);
+                let pressed = Pressed {
+                    command: id,
+                    shown: status,
+                    reported,
+                };
+                self.pressed.insert(leader.id.clone(), pressed);
+            }
+            self.expect(&output, |playback| playback.status = status);
+        }
         let command = self.link.clone().execute(output, action);
         Task::perform(command, move |answer| {
-            Message::Done(answer.map(|()| done.clone()))
+            Message::Done(id, answer.map(|()| done.clone()))
         })
     }
 
@@ -469,17 +540,25 @@ impl App {
         self.seek_to(seek.room, position.max(0.0) as u64)
     }
 
+    /// Shows what a command will change in the room that leads `output`, until the speaker tells.
+    fn expect(&mut self, output: &OutputId, change: impl FnOnce(&mut Playback)) {
+        let Some(leader) = self.state.leader(output) else {
+            return;
+        };
+        let now = now_ms();
+        let mut playback = Playback {
+            position_ms: leader.playback.position_at(now),
+            measured_at_ms: now,
+            ..leader.playback.clone()
+        };
+        change(&mut playback);
+        let output = leader.id.clone();
+        self.told(Event::PlaybackChanged { output, playback });
+    }
+
     /// Shows the new position at once: a jump back to the old one looks broken.
     fn seek_to(&mut self, leader: OutputId, position_ms: u64) -> Task<Message> {
-        if let Some(room) = self.state.outputs().get(&leader) {
-            let playback = Playback {
-                position_ms,
-                measured_at_ms: now_ms(),
-                ..room.playback.clone()
-            };
-            let output = leader.clone();
-            self.told(Event::PlaybackChanged { output, playback });
-        }
+        self.expect(&leader, |playback| playback.position_ms = position_ms);
         self.execute(leader, Action::Seek { position_ms })
     }
 

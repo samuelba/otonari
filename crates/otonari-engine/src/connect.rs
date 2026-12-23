@@ -33,21 +33,24 @@ type Found = BTreeMap<OutputId, Output>;
 
 pub async fn follow(shared: Arc<Shared>) {
     let mut failing = BTreeMap::new();
+    let mut after_command = false;
     loop {
         if shared.has_listeners() {
-            look(&shared, &mut failing).await;
+            look(&shared, &mut failing, after_command).await;
         }
         let playing = shared.state().outputs().values().any(|output| {
             matches!(output.id, OutputId::Connect(_)) && output.playback.status == Status::Playing
         });
         let pause = if playing { WHILE_PLAYING } else { OTHERWISE };
-        if timeout(pause, shared.look.notified()).await.is_ok() {
+        after_command = timeout(pause, shared.look.notified()).await.is_ok();
+        if after_command {
             sleep(SETTLE).await;
         }
     }
 }
 
-async fn look(shared: &Shared, failing: &mut BTreeMap<ProfileId, Failing>) {
+/// With `everything`, also tells what is as before: somebody may expect that a command changed it.
+async fn look(shared: &Shared, failing: &mut BTreeMap<ProfileId, Failing>, everything: bool) {
     let asked = Instant::now();
     let mut outputs = Found::new();
     let mut devices: BTreeMap<DeviceId, Vec<ProfileId>> = BTreeMap::new();
@@ -79,7 +82,7 @@ async fn look(shared: &Shared, failing: &mut BTreeMap<ProfileId, Failing>) {
         }
     }
     *lock(&shared.devices) = devices;
-    shared.publish(|state| events(state, &shared.settings().rooms, outputs));
+    shared.publish(|state| events(state, &shared.settings().rooms, outputs, everything));
 }
 
 /// The devices of one account, and whether they are news. While it fails now and then they are
@@ -133,7 +136,12 @@ async fn ask(
     (outputs.cloned().collect(), false)
 }
 
-fn events(state: &State, owners: &BTreeMap<OutputId, ProfileId>, outputs: Found) -> Vec<Event> {
+fn events(
+    state: &State,
+    owners: &BTreeMap<OutputId, ProfileId>,
+    outputs: Found,
+    everything: bool,
+) -> Vec<Event> {
     // Speakers also show up here, but Otonari reaches them directly.
     let rooms: BTreeSet<_> = state
         .outputs()
@@ -158,7 +166,7 @@ fn events(state: &State, owners: &BTreeMap<OutputId, ProfileId>, outputs: Found)
             default_profile: owners.get(&output.id).cloned(),
             ..output.clone()
         };
-        (old != Some(&output)).then_some(Event::OutputChanged { output })
+        (everything || old != Some(&output)).then_some(Event::OutputChanged { output })
     });
     gone.chain(changed).collect()
 }

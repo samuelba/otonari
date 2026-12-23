@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -10,6 +11,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use otonari_core::{MediaList, PlayMode, Repeat, Volume};
 use otonari_sonos::soap::SoapError;
+use otonari_sonos::speaker::Cue;
 use otonari_sonos::transport::Mode;
 use otonari_sonos::{Account, Network, Speaker, SpeakerError};
 
@@ -238,7 +240,7 @@ async fn playing_now_replaces_the_queue() {
     let (speaker, fake) = start(2, 1).await;
     let id = "RINCON_A".parse().unwrap();
     speaker
-        .play(&id, &media(3), &account(TOKEN), PlayMode::Now)
+        .play(&id, &media(3), &account(TOKEN), PlayMode::Now, ())
         .await
         .unwrap();
     assert_eq!(letters(&fake), "abc");
@@ -257,14 +259,43 @@ async fn a_long_list_plays_before_it_is_complete() {
     let (speaker, fake) = start(2, 1).await;
     let id = "RINCON_A".parse().unwrap();
     speaker
-        .play(&id, &media(40), &account(TOKEN), PlayMode::Now)
+        .play(&id, &media(40), &account(TOKEN), PlayMode::Now, ())
         .await
         .unwrap();
     let expected: String = ('a'..='z').cycle().take(40).collect();
     assert_eq!(letters(&fake), expected);
     let fake = fake.lock().unwrap();
-    assert_eq!(fake.batches, [1, 16, 16, 7]);
+    assert_eq!(fake.batches, [1, 6, 6, 6, 6, 6, 6, 3]);
     assert_eq!(fake.length_at_play, 1);
+}
+
+/// Wanted until it was asked for this often.
+struct Until(AtomicUsize);
+
+impl Cue for Until {
+    fn is_wanted(&self) -> bool {
+        let left = self.0.load(Ordering::Relaxed);
+        self.0.store(left.saturating_sub(1), Ordering::Relaxed);
+        left > 0
+    }
+
+    fn started(self) {}
+}
+
+#[tokio::test]
+async fn music_nobody_wants_any_more_is_queued_but_does_not_play() {
+    for (patience, plays) in [(0, 0), (1, 1)] {
+        let (speaker, fake) = start(2, 1).await;
+        let id = "RINCON_A".parse().unwrap();
+        let cue = Until(AtomicUsize::new(patience));
+        speaker
+            .play(&id, &media(3), &account(TOKEN), PlayMode::Now, cue)
+            .await
+            .expect("there may be nothing to pause any more");
+        assert_eq!(letters(&fake), "abc");
+        let log = fake.lock().unwrap().log.clone();
+        assert_eq!(log.iter().filter(|line| *line == "Play").count(), plays);
+    }
 }
 
 fn remove_first(queue: &mut Vec<String>) {
@@ -283,7 +314,7 @@ async fn the_sonos_app_may_change_the_queue_meanwhile() {
             let (speaker, fake) = start(2, 1).await;
             fake.lock().unwrap().meddler = Some(Meddler { action, change });
             speaker
-                .play(&id, &media(3), &account(TOKEN), PlayMode::Now)
+                .play(&id, &media(3), &account(TOKEN), PlayMode::Now, ())
                 .await
                 .unwrap();
             assert_eq!(letters(&fake), "abc", "{action}");
@@ -308,7 +339,7 @@ async fn a_track_that_moved_is_still_checked() {
         };
         let (speaker, fake) = start().await;
         let error = speaker
-            .play(&id, &media(1), &account("deadbeef"), PlayMode::Now)
+            .play(&id, &media(1), &account("deadbeef"), PlayMode::Now, ())
             .await
             .unwrap_err();
         assert!(matches!(error, SpeakerError::WrongAccount { .. }));
@@ -322,7 +353,7 @@ async fn a_track_that_moved_is_still_checked() {
 
         let (speaker, fake) = start().await;
         speaker
-            .play(&id, &media(1), &account(TOKEN), PlayMode::Last)
+            .play(&id, &media(1), &account(TOKEN), PlayMode::Last, ())
             .await
             .unwrap();
         assert_eq!(letters(&fake), format!("{left}a"));
@@ -344,6 +375,7 @@ async fn an_album_that_moved_does_not_play() {
             &vec![album].try_into().unwrap(),
             &account(TOKEN),
             PlayMode::Now,
+            (),
         )
         .await
         .unwrap_err();
@@ -368,6 +400,7 @@ async fn only_the_checked_track_starts() {
             &media(1),
             &account(TOKEN),
             PlayMode::Now,
+            (),
         )
         .await
         .unwrap();
@@ -385,7 +418,9 @@ async fn a_failed_list_does_not_take_other_tracks_with_it() {
             action: "Add after adding",
             change: remove_first,
         });
-        let play = speaker.play(&id, &media(40), &account(TOKEN), mode).await;
+        let play = speaker
+            .play(&id, &media(40), &account(TOKEN), mode, ())
+            .await;
         assert!(matches!(
             play,
             Err(SpeakerError::Soap(SoapError::Refused(804)))
@@ -403,7 +438,7 @@ async fn a_list_that_fails_halfway_is_taken_back() {
         let (speaker, fake) = start(2, 1).await;
         fake.lock().unwrap().patience = Some(2);
         let error = speaker
-            .play(&id, &media(40), &account(TOKEN), mode)
+            .play(&id, &media(40), &account(TOKEN), mode, ())
             .await
             .unwrap_err();
         assert!(matches!(error, SpeakerError::Soap(SoapError::Refused(804))));
@@ -416,7 +451,7 @@ async fn of_two_lists_at_once_one_stays() {
     let (speaker, fake) = start(2, 1).await;
     let id = "RINCON_A".parse().unwrap();
     let (list, account) = (media(40), account(TOKEN));
-    let play = || speaker.play(&id, &list, &account, PlayMode::Now);
+    let play = || speaker.play(&id, &list, &account, PlayMode::Now, ());
     let (one, two) = tokio::join!(play(), play());
     one.unwrap();
     two.unwrap();
@@ -441,7 +476,7 @@ async fn queueing_keeps_the_order() {
     for (mode, expected) in [(PlayMode::Next, "oabo"), (PlayMode::Last, "ooab")] {
         let (speaker, fake) = start(2, 1).await;
         speaker
-            .play(&id, &media(2), &account(TOKEN), mode)
+            .play(&id, &media(2), &account(TOKEN), mode, ())
             .await
             .unwrap();
         assert_eq!(letters(&fake), expected);
@@ -454,7 +489,7 @@ async fn a_wrong_account_leaves_the_queue_alone() {
     let (speaker, fake) = start(2, 1).await;
     let id = "RINCON_A".parse().unwrap();
     let error = speaker
-        .play(&id, &media(2), &account("deadbeef"), PlayMode::Now)
+        .play(&id, &media(2), &account("deadbeef"), PlayMode::Now, ())
         .await
         .unwrap_err();
     assert!(matches!(

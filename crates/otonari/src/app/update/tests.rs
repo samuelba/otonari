@@ -73,13 +73,65 @@ fn now(app: &mut App, id: &str, status: Status) {
 fn a_paused_room_stays_in_the_player_but_gets_no_new_music() {
     let mut app = app();
     let _ = app.update(Message::Desktop(Control::PlayPause));
-    now(&mut app, "RINCON_1", Status::Paused);
+    assert_eq!(app.leader().unwrap().playback.status, Status::Paused);
     now(&mut app, "RINCON_3", Status::Playing);
     assert_eq!(app.output().unwrap().id, room("RINCON_1"));
     assert_eq!(app.target(), None);
     assert_eq!(app.prefs.output, None);
     let _ = app.update(Message::Play(vec![uri("track", 2)], PlayMode::Now));
     assert_eq!(app.toast.take().unwrap().text, "Choose a room first");
+}
+
+#[test]
+fn a_song_that_starts_can_be_paused_at_once() {
+    let mut app = app();
+    let _ = app.update(Message::Choose(room("RINCON_4")));
+    let _ = app.update(Message::Play(vec![uri("track", 2)], PlayMode::Now));
+    let status = |app: &App| app.leader().unwrap().playback.status;
+    assert_eq!(status(&app), Status::Loading);
+    let _ = app.update(Message::PlayPause);
+    assert_eq!(status(&app), Status::Paused);
+}
+
+#[test]
+fn a_pressed_button_does_not_flip_back() {
+    let mut app = app();
+    let status = |app: &App| app.leader().unwrap().playback.status;
+    let _ = app.update(Message::PlayPause);
+    now(&mut app, "RINCON_1", Status::Playing);
+    assert_eq!(status(&app), Status::Paused, "an old answer");
+    let mut told = app.leader().unwrap().clone();
+    told.playback.status = Status::Playing;
+    let _ = app.update(Message::Told(Event::OutputChanged { output: told }));
+    assert_eq!(status(&app), Status::Paused, "in every kind of news");
+    let _ = app.update(Message::Done(app.commands, Ok(None)));
+    assert_eq!(status(&app), Status::Paused);
+    now(&mut app, "RINCON_1", Status::Playing);
+    assert_eq!(status(&app), Status::Playing, "somebody else goes on");
+}
+
+#[test]
+fn a_command_that_failed_leaves_no_trace() {
+    let mut app = app();
+    let failed = || Err("No answer".into());
+    let status = |app: &App| app.leader().unwrap().playback.status;
+    let _ = app.update(Message::PlayPause);
+    let _ = app.update(Message::Done(app.commands, failed()));
+    assert_eq!(status(&app), Status::Playing, "it did not pause");
+
+    let _ = app.update(Message::Choose(room("RINCON_4")));
+    let before = status(&app);
+    let _ = app.update(Message::Play(vec![uri("track", 2)], PlayMode::Now));
+    let play = app.commands;
+    let _ = app.update(Message::PlayPause);
+    let pause = app.commands;
+    let _ = app.update(Message::Done(play, failed()));
+    assert_eq!(status(&app), Status::Paused, "the later one counts");
+    let _ = app.update(Message::Done(pause, failed()));
+    assert_eq!(status(&app), before);
+    let _ = app.update(Message::Play(vec![uri("track", 2)], PlayMode::Now));
+    let _ = app.update(Message::Done(app.commands, failed()));
+    assert_eq!(status(&app), before);
 }
 
 #[test]

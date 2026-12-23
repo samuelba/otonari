@@ -1,0 +1,174 @@
+//! What shows at once, and commands that overtake each other.
+
+use crate::world::*;
+
+const A_WHILE: Duration = Duration::from_millis(300);
+const MEANWHILE: Duration = Duration::from_millis(100);
+
+fn slow(home: &Home, room: &str, action: &'static str, delay: Duration) {
+    let mut world = home.world.lock().unwrap();
+    world.rooms.get_mut(room).unwrap().slow = Some((action, delay));
+}
+
+async fn play_and_pause(home: &Home, id: &str, play: Action) {
+    let pause = async {
+        tokio::time::sleep(MEANWHILE).await;
+        home.execute(id, Action::Pause).await
+    };
+    let (play, pause) = tokio::join!(home.execute(id, play), pause);
+    play.and(pause).unwrap();
+}
+
+fn play(media: &[String], who: &str) -> Action {
+    let media: Vec<_> = media.iter().map(|uri| uri.parse().unwrap()).collect();
+    Action::Play {
+        media: media.try_into().unwrap(),
+        profile: Some(profile(who)),
+        mode: PlayMode::Now,
+    }
+}
+
+/// Speakers send no events and are not asked without a reason.
+async fn quiet() -> Home {
+    let mut home = Home::set_up().await;
+    let never = Duration::from_secs(60);
+    home.config.sonos = otonari_sonos::monitor::Timing {
+        silence: never,
+        poll: never,
+        check: never,
+        ..home.config.sonos
+    };
+    home.engine.close().await;
+    home.engine = Engine::start(home.config.clone()).unwrap();
+    home.until(|state| state.outputs().len() == 2).await;
+    home
+}
+
+#[tokio::test]
+async fn every_command_shows_without_an_event() {
+    let home = quiet().await;
+    let office = output(OFFICE);
+    let status = |state: &otonari_core::State| state.outputs()[&office].playback.status;
+    home.execute(OFFICE, Action::Resume).await.unwrap();
+    home.until(|state| status(state) == Status::Playing).await;
+    let volume = Volume::new(31);
+    home.execute(OFFICE, Action::SetVolume { volume })
+        .await
+        .unwrap();
+    home.until(|state| state.outputs()[&office].volume == volume)
+        .await;
+    let leader = office.clone();
+    home.execute(BEDROOM, Action::Join { leader })
+        .await
+        .unwrap();
+    home.until(|state| state.outputs()[&output(BEDROOM)].follows == Some(office.clone()))
+        .await;
+    home.execute(BEDROOM, Action::Pause).await.unwrap();
+    home.until(|state| status(state) != Status::Playing).await;
+}
+
+#[tokio::test]
+async fn music_shows_before_the_whole_list_is_added() {
+    let home = quiet().await;
+    slow(&home, "RINCON_OFFICE", "AddMultipleURIsToQueue", A_WHILE);
+    let tracks = [uri("track", 'a'), uri("track", 'b')];
+    let whole = home.execute(OFFICE, play(&tracks, "sam"));
+    let shows = home.until(|state| {
+        let office = &state.outputs()[&output(OFFICE)];
+        office.playback.status == Status::Playing
+    });
+    tokio::select! {
+        biased;
+        () = shows => {}
+        done = whole => panic!("only shown after {done:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_pause_reaches_music_that_is_being_prepared() {
+    let home = Home::set_up().await;
+    let track = || play(&[uri("track", 'a')], "sam");
+    slow(&home, "RINCON_OFFICE", "AddMultipleURIsToQueue", A_WHILE);
+    play_and_pause(&home, OFFICE, track()).await;
+    assert_eq!(home.log(), ["RINCON_OFFICE Pause"], "it never started");
+    slow(&home, "RINCON_OFFICE", "Play", A_WHILE);
+    for start in [track(), Action::Resume] {
+        play_and_pause(&home, OFFICE, start).await;
+        assert_eq!(
+            home.log(),
+            [
+                "RINCON_OFFICE Pause",
+                "RINCON_OFFICE plays from 3",
+                "RINCON_OFFICE Pause"
+            ]
+        );
+    }
+    home.execute(OFFICE, track()).await.unwrap();
+    assert!(home.world.lock().unwrap().rooms["RINCON_OFFICE"].playing);
+}
+
+#[tokio::test]
+async fn a_pause_reaches_what_a_phone_is_about_to_play() {
+    let home = Home::set_up().await;
+    let _events = home.engine.subscribe();
+    home.until(|state| state.outputs().contains_key(&output(PHONE)))
+        .await;
+    home.log();
+    let pause = "sam: /me/player/pause?device_id=phone";
+    let start = "sam: /me/player/play?device_id=phone";
+    let list = || play(&[uri("playlist", 'p'), uri("track", 'a')], "sam");
+    home.world.lock().unwrap().slow_spotify = Some(("/items", A_WHILE));
+    play_and_pause(&home, PHONE, list()).await;
+    assert_eq!(home.log(), [pause]);
+    home.world.lock().unwrap().slow_spotify = Some(("/player/play", A_WHILE));
+    for action in [list(), Action::Resume] {
+        play_and_pause(&home, PHONE, action).await;
+        assert_eq!(home.log(), [pause, start, pause]);
+    }
+}
+
+#[tokio::test]
+async fn a_shared_phone_can_be_paused_before_it_plays() {
+    let home = Home::set_up().await;
+    home.phone(true).await;
+    home.world.lock().unwrap().slow_spotify = Some(("/items", A_WHILE));
+    let list = [uri("playlist", 'p'), uri("track", 'a')];
+    play_and_pause(&home, PHONE, play(&list, "sam")).await;
+    assert_eq!(home.log(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_phone_is_told_about_even_when_a_command_changed_nothing() {
+    let home = Home::set_up().await;
+    let _events = home.engine.subscribe();
+    home.until(|state| state.outputs().contains_key(&output(PHONE)))
+        .await;
+    let (_, mut events) = home.engine.subscribe();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    while events.try_recv().is_ok() {}
+    home.execute(PHONE, Action::Pause).await.unwrap();
+    let told = async {
+        loop {
+            if let Event::OutputChanged { output } = events.recv().await.unwrap()
+                && output.id == self::output(PHONE)
+            {
+                return;
+            }
+        }
+    };
+    let told = tokio::time::timeout(Duration::from_secs(5), told).await;
+    told.expect("somebody still waits for the answer");
+}
+
+#[tokio::test]
+async fn closing_ends_every_subscription() {
+    let home = Home::set_up().await;
+    let counts = || {
+        let world = home.world.lock().unwrap();
+        (world.subscribed, world.cancelled)
+    };
+    home.engine.close().await;
+    let (subscribed, cancelled) = counts();
+    assert!(subscribed >= 5, "{subscribed}");
+    assert_eq!(subscribed, cancelled);
+}

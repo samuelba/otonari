@@ -2703,6 +2703,7 @@ name = "otonari-sonos"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures",
  "getrandom 0.4.4",
  "otonari-core",
  "reqwest",

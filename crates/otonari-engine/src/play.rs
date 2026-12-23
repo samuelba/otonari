@@ -1,12 +1,15 @@
 //! Carries out commands.
 
 use std::collections::VecDeque;
+use std::future::Future;
 use std::sync::Arc;
 
 use otonari_core::{
     Action, Command, DeviceId, MediaKind, MediaList, MediaUri, Output, OutputId, PlayMode,
     ProfileId, Queue, Volume,
 };
+use otonari_sonos::monitor::Changed;
+use otonari_sonos::speaker::Cue;
 use otonari_sonos::transport::Mode;
 use otonari_sonos::{Enqueue, SpeakerError};
 use otonari_spotify::{Spotify, SpotifyError, Start};
@@ -14,6 +17,7 @@ use otonari_spotify::{Spotify, SpotifyError, Start};
 use crate::EngineError;
 use crate::engine::{Engine, Shared, lock};
 use crate::settings::Person;
+use crate::start::Start as Preparing;
 
 /// The most tracks that come out of albums and playlists.
 const MAX_TRACKS: usize = 500;
@@ -23,20 +27,46 @@ const NO_QUEUE: &str = "Spotify does not let other apps change the queue of this
 
 /// What can be heard on a Connect device.
 enum Sound<'a> {
-    Resume,
+    Resume(Preparing<'a>),
     Next,
     Previous,
-    Start(Start<'a>),
+    Start(Start<'a>, Preparing<'a>),
     Queue(&'a [MediaUri]),
 }
 
+/// Music for a room, and for the one that leads it.
+struct RoomCue<'a> {
+    shared: &'a Shared,
+    leader: &'a DeviceId,
+    /// Only if it plays now.
+    preparing: Option<Preparing<'a>>,
+}
+
+impl Cue for RoomCue<'_> {
+    fn is_wanted(&self) -> bool {
+        self.preparing.as_ref().is_none_or(Preparing::is_wanted)
+    }
+
+    /// It plays long before the last track is added.
+    fn started(self) {
+        self.shared.has_changed(Changed::Room(self.leader.clone()));
+    }
+}
+
 impl Sound<'_> {
-    async fn make(self, spotify: &Spotify, device: &DeviceId) -> Result<(), SpotifyError> {
+    /// Tells whether it was made: somebody may have paused it meanwhile.
+    async fn make(self, spotify: &Spotify, device: &DeviceId) -> Result<bool, SpotifyError> {
         match self {
-            Self::Resume => spotify.resume(device).await,
+            Self::Resume(preparing) => {
+                let resume = spotify.resume(device);
+                return unless_paused(&preparing, spotify, device, resume).await;
+            }
+            Self::Start(start, preparing) => {
+                let start = spotify.start(device, start);
+                return unless_paused(&preparing, spotify, device, start).await;
+            }
             Self::Next => spotify.next(device).await,
             Self::Previous => spotify.previous(device).await,
-            Self::Start(start) => spotify.start(device, start).await,
             Self::Queue(tracks) => {
                 for track in tracks {
                     spotify.enqueue(device, track).await?;
@@ -44,7 +74,28 @@ impl Sound<'_> {
                 Ok(())
             }
         }
+        .map(|()| true)
     }
+}
+
+async fn unless_paused(
+    preparing: &Preparing<'_>,
+    spotify: &Spotify,
+    device: &DeviceId,
+    start: impl Future<Output = Result<(), SpotifyError>>,
+) -> Result<bool, SpotifyError> {
+    if !preparing.is_wanted() {
+        return Ok(false);
+    }
+    start.await?;
+    if !preparing.is_wanted()
+        && let Err(error) = spotify.pause(device).await
+    {
+        // Refused when the pause itself came just in time.
+        let error = &error as &dyn std::error::Error;
+        tracing::debug!(error, "could not pause what has just started");
+    }
+    Ok(true)
 }
 
 impl Engine {
@@ -71,7 +122,11 @@ impl Shared {
     async fn carry_out(self: &Arc<Self>, command: &Command) -> Result<(), EngineError> {
         let output = self.output(command.output())?;
         match &output.id {
-            OutputId::Sonos(room) => self.on_sonos(&output, room, command.action()).await,
+            OutputId::Sonos(room) => {
+                let result = self.on_sonos(&output, room, command.action()).await;
+                self.look_after(command.action(), room);
+                result
+            }
             OutputId::Connect(device) => {
                 let result = self.on_connect(&output, device, command.action()).await;
                 self.look.notify_one();
@@ -80,6 +135,25 @@ impl Shared {
             OutputId::Local => Err(EngineError::Unsupported(
                 "this computer cannot play music yet",
             )),
+        }
+    }
+
+    /// Has everything asked about that `action` in `room` may have changed.
+    fn look_after(&self, action: &Action, room: &DeviceId) {
+        match action {
+            Action::SetVolume { .. } | Action::SetMuted { .. } => {
+                self.has_changed(Changed::Volume(room.clone()));
+            }
+            Action::Join { .. } | Action::Leave => {
+                self.has_changed(Changed::Groups);
+                self.has_changed(Changed::Room(room.clone()));
+            }
+            _ => {
+                let leader = self.leader(&OutputId::Sonos(room.clone()));
+                if let Ok(OutputId::Sonos(leader)) = leader.map(|leader| leader.id) {
+                    self.has_changed(Changed::Room(leader));
+                }
+            }
         }
     }
 
@@ -113,12 +187,23 @@ impl Shared {
                 profile,
                 mode,
             } => {
-                self.play_on_sonos(room, media, profile.as_ref(), *mode)
+                let cue = RoomCue {
+                    shared: self,
+                    leader: leader_id,
+                    preparing: (*mode == PlayMode::Now).then(|| self.starts.begin(&leader.id)),
+                };
+                self.play_on_sonos(room, media, profile.as_ref(), *mode, cue)
                     .await?;
             }
             Action::Resume => {
+                let preparing = self.starts.begin(&leader.id);
                 let group = self.ready_group(room, false).await?;
-                group.speaker.resume().await?;
+                if preparing.is_wanted() {
+                    group.speaker.resume().await?;
+                }
+                if !preparing.is_wanted() {
+                    group.speaker.stay_paused().await?;
+                }
             }
             Action::Next => {
                 let group = self.ready_group(room, false).await?;
@@ -128,7 +213,14 @@ impl Shared {
                 let group = self.ready_group(room, false).await?;
                 group.speaker.previous().await?;
             }
-            Action::Pause => group.pause().await?,
+            Action::Pause => {
+                // Nothing has to play yet when something is still being prepared.
+                if self.starts.pause(&leader.id) {
+                    group.stay_paused().await?;
+                } else {
+                    group.pause().await?;
+                }
+            }
             Action::Seek { position_ms } => group.seek(*position_ms).await?,
             Action::SetVolume { volume } => self.set_room_volume(room, *volume).await?,
             Action::SetMuted { muted } => {
@@ -159,10 +251,14 @@ impl Shared {
             }
             Action::CancelSleepTimer => group.set_sleep_timer(None).await?,
             Action::PlayFromQueue { position, version } => {
+                let preparing = self.starts.begin(&leader.id);
                 let group = self.ready_group(room, true).await?;
                 let (leader, position) = (&group.leader, position.get());
                 let speaker = &group.speaker;
                 speaker.play_from_queue(leader, position, *version).await?;
+                if !preparing.is_wanted() {
+                    speaker.stay_paused().await?;
+                }
             }
             Action::RemoveFromQueue { position, version } => {
                 group.remove_from_queue(position.get(), *version).await?;
@@ -178,6 +274,7 @@ impl Shared {
         media: &MediaList,
         profile: Option<&ProfileId>,
         mode: PlayMode,
+        cue: RoomCue<'_>,
     ) -> Result<(), EngineError> {
         let leader = self.group_of(room).await?.leader;
         let person = self.sonos_person(profile, [room, &leader])?;
@@ -193,7 +290,9 @@ impl Shared {
         let replaces = mode == PlayMode::Now;
         let (group, _adding) = self.ready_group_for(room, account.serial, replaces).await?;
         let speaker = &group.speaker;
-        speaker.play(&group.leader, &media, &account, mode).await?;
+        speaker
+            .play(&group.leader, &media, &account, mode, cue)
+            .await?;
         Ok(())
     }
 
@@ -230,17 +329,23 @@ impl Shared {
             mode,
         } = action
         {
+            let preparing = (*mode == PlayMode::Now).then(|| self.starts.begin(&output.id));
             let wanted = profile.clone();
             let profile = self.connect_profile(output, device, wanted)?;
             return self
-                .play_on_connect(output, device, media, &profile, *mode)
+                .play_on_connect(output, device, media, &profile, preparing)
                 .await;
         }
-        let profile = self.connect_user(output, device)?;
+        let is_starting = *action == Action::Pause && self.starts.pause(&output.id);
+        let profile = match self.connect_user(output, device) {
+            // It has not become clear yet who will play there.
+            Err(_) if is_starting => return Ok(()),
+            found => found?,
+        };
         let spotify = self.spotify(&profile)?;
         let failed = |error| self.failed(&profile, &spotify, error);
         let sound = match action {
-            Action::Resume => Some(Sound::Resume),
+            Action::Resume => Some(Sound::Resume(self.starts.begin(&output.id))),
             Action::Next => Some(Sound::Next),
             Action::Previous => Some(Sound::Previous),
             _ => None,
@@ -258,7 +363,11 @@ impl Shared {
                 let volume = volume.capped(self.device_limit(device, &profile));
                 spotify.set_volume(device, volume).await.map_err(failed)
             }
-            Action::Pause => spotify.pause(device).await.map_err(failed),
+            Action::Pause => match spotify.pause(device).await {
+                // Nothing plays yet, and what is being prepared is no longer wanted.
+                Err(SpotifyError::Refused { .. }) if is_starting => Ok(()),
+                paused => paused.map_err(failed),
+            },
             Action::Seek { position_ms } => {
                 let position = *position_ms;
                 spotify.seek(device, position).await.map_err(failed)
@@ -348,11 +457,12 @@ impl Shared {
         device: &DeviceId,
         media: &MediaList,
         profile: &ProfileId,
-        mode: PlayMode,
+        preparing: Option<Preparing<'_>>,
     ) -> Result<(), EngineError> {
+        let plays_now = preparing.is_some();
         let playable = |kind| matches!(kind, MediaKind::Track | MediaKind::Episode);
         let whole = match media.as_slice() {
-            [one] if mode == PlayMode::Now && !playable(one.kind()) => Some(one),
+            [one] if plays_now && !playable(one.kind()) => Some(one),
             _ => None,
         };
         let tracks = match whole {
@@ -360,18 +470,18 @@ impl Shared {
             None => Some(self.expand(media, profile, playable).await?),
         };
         let tracks = tracks.as_ref().map_or(&[][..], MediaList::as_slice);
-        if mode != PlayMode::Now && tracks.len() > MAX_CONNECT_QUEUE {
+        if !plays_now && tracks.len() > MAX_CONNECT_QUEUE {
             return Err(EngineError::Unsupported(
                 "this device takes at most 20 tracks for its queue",
             ));
         }
         let spotify = self.spotify(profile)?;
         let _gate = self.enter_device(device).await;
-        let (limit, sound) = if mode == PlayMode::Now {
+        let (limit, sound) = if let Some(preparing) = preparing {
             // What played before is replaced, so its limit does not count.
             let limit = self.device_limit_for(device, [profile]);
             let start = whole.map_or(Start::Tracks(tracks), Start::Collection);
-            (limit, Sound::Start(start))
+            (limit, Sound::Start(start, preparing))
         } else {
             (self.device_limit(device, profile), Sound::Queue(tracks))
         };
@@ -393,9 +503,9 @@ impl Shared {
             Some(limit) if !self.turn_down_device(spotify, device, limit).await => Some(limit),
             _ => None,
         };
-        let starts = matches!(sound, Sound::Start(_));
+        let starts = matches!(sound, Sound::Start(..));
         let done = sound.make(spotify, device).await;
-        if starts && done.is_ok() {
+        if starts && matches!(done, Ok(true)) {
             self.played_on(device, profile.clone());
         }
         // Something may be heard even after an error.

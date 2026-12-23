@@ -100,7 +100,7 @@ pub enum Message {
     PlayFrom(Shelf, usize),
     Do(OutputId, Action),
     /// The text says what happened when it is not obvious.
-    Done(Result<Option<String>, String>),
+    Done(u64, Result<Option<String>, String>),
     VolumeMoved(OutputId, f32),
     VolumeSent(OutputId, Result<(), String>),
     Seeking(f32),
@@ -177,6 +177,14 @@ struct Toast {
     until: Instant,
 }
 
+/// What a command will do to a room. What the room reports meanwhile is older.
+#[derive(Debug, Clone, Copy)]
+struct Pressed {
+    command: u64,
+    shown: Status,
+    reported: Status,
+}
+
 pub struct App {
     link: Link,
     prefs: Prefs,
@@ -198,6 +206,9 @@ pub struct App {
     dragging: Option<OutputId>,
     seeking: Option<Seek>,
     followed: Followed,
+    /// Rooms that were told to play or pause, until they have done it.
+    pressed: BTreeMap<OutputId, Pressed>,
+    commands: u64,
     /// Counts what was asked to play, so that a list that took long does not replace later music.
     wish: u64,
     queue: Option<(OutputId, Result<Queue, String>)>,
@@ -230,6 +241,21 @@ fn released(event: iced::Event, _: iced::event::Status, _: window::Id) -> Option
     is_over.then_some(Message::Released)
 }
 
+/// Waits until the session ends, or somebody stops the program in a terminal.
+async fn asked_to_stop() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (Ok(mut end), Ok(mut interrupt)) = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    ) else {
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        _ = end.recv() => {}
+        _ = interrupt.recv() => {}
+    }
+}
+
 pub fn now_ms() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     u64::try_from(now.unwrap_or_default().as_millis()).unwrap_or(u64::MAX)
@@ -259,6 +285,8 @@ impl App {
             dragging: None,
             seeking: None,
             followed: Followed::default(),
+            pressed: BTreeMap::new(),
+            commands: 0,
             wish: 0,
             queue: None,
             heart: None,
@@ -273,6 +301,7 @@ impl App {
         Task::batch([
             Task::run(self.link.clone().events(), Message::Told),
             Task::run(mpris::serve(self.shown.subscribe()), Message::Desktop),
+            Task::perform(asked_to_stop(), |()| Message::Close),
         ])
     }
 
