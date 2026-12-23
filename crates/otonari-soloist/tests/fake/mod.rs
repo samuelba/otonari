@@ -178,7 +178,7 @@ async fn serve(started: PathBuf, world: Arc<Mutex<World>>, events: broadcast::Se
             seen += 1;
             let mut words = line.split(' ');
             let address = words.find(|word| word.starts_with("127.0.0.1:")).unwrap();
-            let listener = TcpListener::bind(address).await.unwrap();
+            let listener = bind(address).await;
             if let Some(before) = running.take() {
                 before.abort();
             }
@@ -190,6 +190,17 @@ async fn serve(started: PathBuf, world: Arc<Mutex<World>>, events: broadcast::Se
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+}
+
+/// Another test may have taken the port since it was found to be free.
+async fn bind(address: &str) -> TcpListener {
+    for _ in 0..400 {
+        if let Ok(listener) = TcpListener::bind(address).await {
+            return listener;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("{address} stays in use");
 }
 
 /// Serves one client at a time.
