@@ -25,7 +25,9 @@ Otonari is not made, endorsed or supported by Spotify or Sonos.
 - You need Spotify Premium and your own client ID from the
   [Spotify developer dashboard](https://developer.spotify.com/dashboard).
 - Playing on this computer needs [Spotify Soloist](https://developer.spotify.com/documentation/soloist),
-  which you install yourself.
+  which you install yourself, with your own key. Every version stops working 90 days after Spotify
+  built it, and Otonari tells you before that. Soloist sends crash reports to Spotify, and that
+  cannot be turned off.
 - The MCP server is off by default. Spotify's
   [developer policy](https://developer.spotify.com/policy) says not to create "an agent or
   assistant" and not to feed its content into AI models. It does not mention MCP, so turning it on

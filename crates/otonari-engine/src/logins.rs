@@ -130,6 +130,11 @@ impl Shared {
             .waiting
             .retain(|waiting| waiting.state != state);
         self.publish_profiles();
+        // This computer may play from the account that has just become known.
+        if let Err(error) = self.apply_limit_here().await {
+            let error = &error as &dyn std::error::Error;
+            tracing::warn!(error, "cannot turn down this computer");
+        }
         result
     }
 

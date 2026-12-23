@@ -18,6 +18,7 @@ pub struct Settings {
     /// Whose account plays in a room unless told otherwise.
     pub rooms: BTreeMap<OutputId, ProfileId>,
     pub sonos: SonosSettings,
+    pub local: LocalSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +41,23 @@ pub struct SonosSettings {
     pub speakers: Vec<SocketAddr>,
     pub event_port: u16,
     pub event_address: Option<SocketAddr>,
+}
+
+/// Playing on this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocalSettings {
+    pub enabled: bool,
+    pub volume: Volume,
+}
+
+impl Default for LocalSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            volume: Volume::new(25),
+        }
+    }
 }
 
 impl Settings {

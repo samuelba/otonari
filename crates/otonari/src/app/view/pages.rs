@@ -320,7 +320,8 @@ impl App {
         let look = self.look;
         let room = self.leader();
         let name = room.map(|room| widget::note(format!("In {}", room.name), look));
-        let clear = self.queue().filter(|queue| !queue.items.is_empty());
+        let clear = self.queue();
+        let clear = clear.filter(|queue| !queue.items.is_empty() && !queue.read_only);
         let clear = clear.zip(room).map(|(_, room)| {
             let clear = Message::Do(room.id.clone(), Action::ClearQueue);
             widget::secondary(Some(Icon::Delete), "Clear", look, Some(clear))
@@ -353,7 +354,7 @@ impl App {
         let Some(room) = self.leader() else {
             return widget::note("No room is chosen.", look);
         };
-        if !matches!(room.id, OutputId::Sonos(_)) {
+        if matches!(room.id, OutputId::Connect(_)) {
             return widget::note("This device does not show its queue here.", look);
         }
         if let Some(error) = self.queue_error() {
@@ -365,6 +366,7 @@ impl App {
         if queue.items.is_empty() {
             return widget::note("The queue is empty.", look);
         }
+        let can_change = !queue.read_only;
         let rows = (1..).zip(&queue.items).filter_map(|(index, item)| {
             let position = NonZeroU32::new(index)?;
             let version = queue.version;
@@ -373,11 +375,12 @@ impl App {
             let track = Track {
                 item,
                 number: usize::try_from(index).ok(),
-                on_press: Some(Message::Do(room.id.clone(), go)),
+                on_press: can_change.then(|| Message::Do(room.id.clone(), go)),
                 current: queue.current == Some(index),
             };
             let remove = Message::Do(room.id.clone(), remove);
-            let extras = vec![(Icon::Remove, "Remove", remove)];
+            let extras = can_change.then_some((Icon::Remove, "Remove", remove));
+            let extras = extras.into_iter().collect();
             Some(self.track_with(track, extras, width))
         });
         Column::with_children(rows).into()

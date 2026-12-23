@@ -17,11 +17,15 @@ pub use otonari_engine::{Config, Engine, EngineError, Settings, Store};
 use otonari_sonos::monitor::Timing;
 use otonari_spotify::Endpoints;
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
+
+use crate::fake::{self, Fake};
 
 pub const CLIENT: &str = "0123456789abcdef0123456789abcdef";
 pub const REDIRECT: &str = "http://127.0.0.1:43821/auth/spotify/callback";
 pub const OFFICE: &str = "sonos:RINCON_OFFICE";
 pub const BEDROOM: &str = "sonos:RINCON_BEDROOM";
+pub const COMPUTER: &str = "local";
 pub const PHONE: &str = "connect:phone";
 /// Token and serial of each account in Sonos. `0` is the default account.
 pub const LINKED: [(&str, u32, &str); 2] = [("0", 3, "Sam's Mix"), ("0a1b2c3d", 7, "Lullabies")];
@@ -41,6 +45,7 @@ pub struct Room {
 }
 
 #[derive(Debug, Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct World {
     pub rooms: BTreeMap<&'static str, Room>,
     pub addresses: BTreeMap<&'static str, SocketAddr>,
@@ -59,6 +64,12 @@ pub struct World {
     pub phone_is_paused: bool,
     /// The part of Spotify's path that is slow, and how slow.
     pub slow_spotify: Option<(&'static str, Duration)>,
+    /// People who are logged in on this computer.
+    pub on_computer: Vec<String>,
+    /// What Spotify can start there.
+    pub computer: Option<(Arc<Mutex<fake::World>>, broadcast::Sender<Value>)>,
+    /// Whether starting music seems to fail.
+    pub cannot_start: bool,
     pub subscribed: usize,
     pub cancelled: usize,
 }
@@ -315,6 +326,17 @@ async fn spotify(State(world): State<Shared>, request: Request) -> Response<Body
             }
             world.phone_volume = volume.parse().unwrap();
         }
+        if world.cannot_start && path.ends_with("/play") {
+            return Response::builder().status(502).body(Body::empty()).unwrap();
+        }
+        if query.contains(fake::DEVICE)
+            && let Some((computer, events)) = &world.computer
+        {
+            fake::tell(computer, events, |computer| {
+                computer.active = true;
+                computer.status = "playing";
+            });
+        }
         world.log.push(format!("{person}: {path}?{query}"));
         return Response::builder().status(204).body(Body::empty()).unwrap();
     }
@@ -334,10 +356,16 @@ async fn spotify(State(world): State<Shared>, request: Request) -> Response<Body
         "/me/player/devices" if world.forbidden.contains(&person) => {
             return Response::builder().status(403).body(Body::empty()).unwrap();
         }
-        "/me/player/devices" if world.on_phone.contains(&person) => {
-            json!({"devices": [device("phone", "Phone"), device("speaker", "OFFICE")]})
+        "/me/player/devices" => {
+            let mut devices = Vec::new();
+            if world.on_phone.contains(&person) {
+                devices.extend([device("phone", "Phone"), device("speaker", "OFFICE")]);
+            }
+            if world.on_computer.contains(&person) {
+                devices.push(device(fake::DEVICE, "Otonari"));
+            }
+            json!({"devices": devices})
         }
-        "/me/player/devices" => json!({"devices": []}),
         "/me/player" if world.phone_plays && world.on_phone.contains(&person) => {
             let plays = !world.phone_is_paused;
             json!({"device": device("phone", "Phone"), "is_playing": plays, "item": track('a')})
@@ -367,6 +395,8 @@ pub struct Home {
     pub world: Shared,
     pub config: Config,
     pub directory: tempfile::TempDir,
+    /// It plays only after `play_here`.
+    pub computer: Fake,
 }
 
 pub fn output(id: &str) -> OutputId {
@@ -408,8 +438,11 @@ impl Home {
         let office = world.lock().unwrap().addresses["RINCON_OFFICE"];
         settings.sonos.speakers = vec![office];
         store.save_settings(&settings).unwrap();
+        let computer = Fake::new("sam");
+        world.lock().unwrap().computer = Some((computer.share(), computer.events()));
         let config = Config {
             store,
+            local: Some(computer.config()),
             spotify: Endpoints {
                 accounts: format!("http://{address}"),
                 api: format!("http://{address}/v1"),
@@ -428,6 +461,7 @@ impl Home {
             world,
             config,
             directory,
+            computer,
         };
         home.until(|state| {
             let volume = |id| state.outputs().get(&output(id)).map(|room| room.volume);

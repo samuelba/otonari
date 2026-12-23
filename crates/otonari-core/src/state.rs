@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Output, OutputId, Playback, Profile, ProfileId, Volume};
+use crate::{LocalPlayer, Output, OutputId, Playback, Profile, ProfileId, Volume};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -13,6 +13,9 @@ pub enum Event {
     Snapshot {
         outputs: Vec<Output>,
         profiles: Vec<Profile>,
+        /// `None` where Otonari cannot play itself, such as on a server.
+        #[serde(default)]
+        local: Option<LocalPlayer>,
         /// The engine's Unix time in milliseconds, for clients whose clock differs.
         now_ms: u64,
     },
@@ -34,6 +37,13 @@ pub enum Event {
     ProfilesChanged {
         profiles: Vec<Profile>,
     },
+    /// Whoever shows the queue asks for it again.
+    QueueChanged {
+        output: OutputId,
+    },
+    LocalChanged {
+        local: Option<LocalPlayer>,
+    },
     /// From a newer engine. Changes nothing.
     #[serde(other)]
     Unknown,
@@ -43,6 +53,7 @@ pub enum Event {
 pub struct State {
     outputs: BTreeMap<OutputId, Output>,
     profiles: BTreeMap<ProfileId, Profile>,
+    local: Option<LocalPlayer>,
 }
 
 impl State {
@@ -54,10 +65,15 @@ impl State {
         &self.profiles
     }
 
+    pub const fn local(&self) -> Option<&LocalPlayer> {
+        self.local.as_ref()
+    }
+
     pub fn snapshot(&self, now_ms: u64) -> Event {
         Event::Snapshot {
             outputs: self.outputs.values().cloned().collect(),
             profiles: self.profiles.values().cloned().collect(),
+            local: self.local.clone(),
             now_ms,
         }
     }
@@ -68,8 +84,12 @@ impl State {
     pub fn apply(self, event: Event) -> Self {
         match event {
             Event::Snapshot {
-                outputs, profiles, ..
+                outputs,
+                profiles,
+                local,
+                ..
             } => Self {
+                local,
                 outputs: outputs
                     .into_iter()
                     .map(|output| (output.id.clone(), output))
@@ -102,7 +122,8 @@ impl State {
                 profiles: by_id(profiles),
                 ..self
             },
-            Event::Unknown => self,
+            Event::LocalChanged { local } => Self { local, ..self },
+            Event::QueueChanged { .. } | Event::Unknown => self,
         }
     }
 

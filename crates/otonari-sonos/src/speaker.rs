@@ -235,6 +235,7 @@ impl Speaker {
             current: exists.then_some(current),
             items,
             version,
+            read_only: false,
         })
     }
 

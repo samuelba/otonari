@@ -20,7 +20,7 @@ pub enum Setting {
     EditClientId,
     ClientId(String),
     SaveClientId,
-    CopyRedirect,
+    Copy(&'static str),
     OpenPage(&'static str),
     PersonName(String),
     AddPerson,
@@ -40,6 +40,9 @@ pub enum Setting {
     Accounts(Result<Vec<SonosAccount>, String>),
     Link(ProfileId, u32),
     Linked(ProfileId, u32, Result<(), String>),
+    /// Whether this computer plays.
+    PlayHere(bool),
+    PlaysHere(Result<(), String>),
     Appearance(Appearance),
     /// Leaves the first-start screen.
     Finish,
@@ -92,9 +95,9 @@ impl App {
                 Ok(())
             }
             Setting::SaveClientId => self.save_client_id(),
-            Setting::CopyRedirect => {
+            Setting::Copy(text) => {
                 self.say("Copied");
-                return iced::clipboard::write(login::REDIRECT.to_owned());
+                return iced::clipboard::write(text.to_owned());
             }
             Setting::OpenPage(page) => login::open(page),
             Setting::PersonName(name) => {
@@ -133,7 +136,7 @@ impl App {
                 Some((id, value)) => return self.limit_to(id, Some(Self::percent(value))),
                 None => Ok(()),
             },
-            Setting::Limited(done) => done,
+            Setting::Limited(done) | Setting::PlaysHere(done) => done,
             Setting::Owner(room, owner) => {
                 let owned = self.link.clone().own(room, owner);
                 return Task::perform(owned, |done| Message::Set(Setting::Limited(done)));
@@ -161,6 +164,10 @@ impl App {
                 self.setup.linked.retain(|_, owner| *owner != id);
                 self.setup.linked.insert(serial, id);
             }),
+            Setting::PlayHere(on) => {
+                let turned = self.link.clone().play_here(on);
+                return Task::perform(turned, |done| Message::Set(Setting::PlaysHere(done)));
+            }
             Setting::Appearance(appearance) => {
                 self.prefs.appearance = appearance;
                 self.dress();

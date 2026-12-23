@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 futures = "0.3"
 otonari-core.workspace = true
+otonari-soloist.workspace = true
 otonari-sonos.workspace = true
 otonari-spotify.workspace = true
 reqwest = { workspace = true, features = ["rustls"] }
@@ -25,6 +26,7 @@ url = "2"
 [dev-dependencies]
 axum = { workspace = true, features = ["form", "json", "query"] }
 tempfile = "3"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
 
 [lints]
 workspace = true

@@ -9,12 +9,13 @@ use std::path::PathBuf;
 
 use anyhow::Context as _;
 use clap::Parser;
-use otonari_engine::{Config, Engine, Store};
+use otonari_engine::{Config, Engine, Store, soloist};
 use tracing_subscriber::EnvFilter;
 
 pub const APP_ID: &str = "dev.samuelba.Otonari";
 /// Graphics drivers warn about things nobody can do anything about.
-const DEFAULT_LOG: &str = "error,otonari=warn,otonari_engine=warn,otonari_sonos=warn";
+const DEFAULT_LOG: &str =
+    "error,otonari=warn,otonari_engine=warn,otonari_soloist=warn,otonari_sonos=warn";
 
 /// One player for Spotify and Sonos.
 #[derive(Debug, Parser)]
@@ -52,7 +53,13 @@ fn main() -> anyhow::Result<()> {
             .context("Otonari is already running, but its window did not come up");
     };
     let _inside = runtime.enter();
-    let engine = Engine::start(Config::new(store)).context("cannot start")?;
+    // Starting Soloist would already add a device to somebody's Spotify.
+    let local = (!cli.look_only).then(|| soloist::Config::new("Otonari"));
+    let config = Config {
+        local: local.flatten(),
+        ..Config::new(store)
+    };
+    let engine = Engine::start(config).context("cannot start")?;
     let link = if cli.look_only {
         link::Link::only_looking(engine.clone())
     } else {

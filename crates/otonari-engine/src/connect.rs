@@ -82,6 +82,8 @@ async fn look(shared: &Shared, failing: &mut BTreeMap<ProfileId, Failing>, every
         }
     }
     *lock(&shared.devices) = devices;
+    outputs.retain(|id, _| !shared.is_here(id));
+    shared.tell_here(false);
     shared.publish(|state| events(state, &shared.settings().rooms, outputs, everything));
 }
 

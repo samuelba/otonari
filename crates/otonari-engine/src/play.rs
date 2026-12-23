@@ -27,10 +27,10 @@ const NO_QUEUE: &str = "Spotify does not let other apps change the queue of this
 
 /// What can be heard on a Connect device.
 enum Sound<'a> {
-    Resume(Preparing<'a>),
+    Resume(Preparing),
     Next,
     Previous,
-    Start(Start<'a>, Preparing<'a>),
+    Start(Start<'a>, Preparing),
     Queue(&'a [MediaUri]),
 }
 
@@ -39,7 +39,7 @@ struct RoomCue<'a> {
     shared: &'a Shared,
     leader: &'a DeviceId,
     /// Only if it plays now.
-    preparing: Option<Preparing<'a>>,
+    preparing: Option<Preparing>,
 }
 
 impl Cue for RoomCue<'_> {
@@ -79,7 +79,7 @@ impl Sound<'_> {
 }
 
 async fn unless_paused(
-    preparing: &Preparing<'_>,
+    preparing: &Preparing,
     spotify: &Spotify,
     device: &DeviceId,
     start: impl Future<Output = Result<(), SpotifyError>>,
@@ -113,7 +113,8 @@ impl Engine {
         let leader = self.shared.leader(output)?;
         match &leader.id {
             OutputId::Sonos(room) => Ok(self.shared.speaker(room)?.list_queue().await?),
-            _ => Err(EngineError::Unsupported(NO_QUEUE)),
+            OutputId::Local => self.shared.queue_here(),
+            OutputId::Connect(_) => Err(EngineError::Unsupported(NO_QUEUE)),
         }
     }
 }
@@ -132,9 +133,11 @@ impl Shared {
                 self.look.notify_one();
                 result
             }
-            OutputId::Local => Err(EngineError::Unsupported(
-                "this computer cannot play music yet",
-            )),
+            OutputId::Local => {
+                let result = self.on_local(command.action()).await;
+                self.tell_here(true);
+                result
+            }
         }
     }
 
@@ -381,7 +384,13 @@ impl Shared {
                 spotify.set_repeat(device, repeat).await.map_err(failed)
             }
             Action::StartSleepTimer { minutes } => {
-                self.start_sleep_timer(&output.id, device.clone(), profile.clone(), *minutes);
+                let (shared, device) = (Arc::downgrade(self), device.clone());
+                let owner = profile.clone();
+                self.start_sleep_timer(&output.id, Some(profile.clone()), *minutes, async move {
+                    if let Some(shared) = shared.upgrade() {
+                        shared.sleep_on(&device, &owner).await;
+                    }
+                });
                 Ok(())
             }
             Action::CancelSleepTimer => {
@@ -397,6 +406,18 @@ impl Shared {
             }
             Action::Play { .. } | Action::Resume | Action::Next | Action::Previous => Ok(()),
         }
+    }
+
+    /// Pauses `device` if `profile` is still logged in.
+    async fn sleep_on(&self, device: &DeviceId, profile: &ProfileId) {
+        let Ok(spotify) = self.spotify(profile) else {
+            return;
+        };
+        if let Err(error) = spotify.pause(device).await {
+            let error = &error as &dyn std::error::Error;
+            tracing::warn!(error, "the sleep timer could not pause a device");
+        }
+        self.look.notify_one();
     }
 
     /// The account to control what plays on `device` with: who plays there, its owner, or the only
@@ -457,7 +478,7 @@ impl Shared {
         device: &DeviceId,
         media: &MediaList,
         profile: &ProfileId,
-        preparing: Option<Preparing<'_>>,
+        preparing: Option<Preparing>,
     ) -> Result<(), EngineError> {
         let plays_now = preparing.is_some();
         let playable = |kind| matches!(kind, MediaKind::Track | MediaKind::Episode);
@@ -521,7 +542,7 @@ impl Shared {
     }
 
     /// Replaces what the output cannot play as a whole with what is inside.
-    async fn expand(
+    pub async fn expand(
         &self,
         media: &MediaList,
         profile: &ProfileId,

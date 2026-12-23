@@ -6,7 +6,7 @@ use iced::font::Weight;
 use iced::widget::text::{IntoFragment, Wrapping};
 use iced::widget::{
     Column, Row, button, column, container, image, row, scrollable, slider, space, svg, text,
-    tooltip,
+    toggler, tooltip,
 };
 use iced::{Alignment, Color, ContentFit, Element, Font, Length};
 use otonari_design::{radius, space as gap};
@@ -31,6 +31,29 @@ pub fn glyph<'a, M: 'a>(icon: Icon, size: f32, color: Color) -> Element<'a, M> {
         .width(size)
         .height(size)
         .style(move |_, _| svg::Style { color: Some(color) })
+        .into()
+}
+
+pub fn switch<'a, M: 'a>(
+    label: &'a str,
+    is_on: bool,
+    look: Look,
+    turn: impl Fn(bool) -> M + 'a,
+) -> Element<'a, M> {
+    toggler(is_on)
+        .label(label)
+        .text_size(14)
+        .size(20)
+        .spacing(gap::S)
+        .on_toggle(turn)
+        .style(move |_, status| {
+            let is_on = matches!(
+                status,
+                toggler::Status::Active { is_toggled: true }
+                    | toggler::Status::Hovered { is_toggled: true }
+            );
+            look.toggle(is_on)
+        })
         .into()
 }
 

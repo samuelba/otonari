@@ -3,6 +3,7 @@
 
 pub mod catalog;
 pub mod command;
+pub mod local;
 pub mod media;
 pub mod output;
 pub mod playback;
@@ -12,6 +13,7 @@ pub mod volume;
 
 pub use catalog::{Answer, Entry, Page, Query, Queue, SearchResults};
 pub use command::{Action, Command, InvalidCommand, MediaList, PlayMode};
+pub use local::{LocalPlayer, LocalStage};
 pub use media::{MediaKind, MediaUri};
 pub use output::{DeviceId, InvalidOutputId, Output, OutputId};
 pub use playback::{Item, Playback, Repeat, Status};

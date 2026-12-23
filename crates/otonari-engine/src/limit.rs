@@ -238,7 +238,7 @@ impl Shared {
                     Err(EngineError::TooLoud(output.name.clone()))
                 }
             }
-            OutputId::Local => Ok(()),
+            OutputId::Local => self.apply_limit_here().await,
         }
     }
 
@@ -306,6 +306,16 @@ impl Shared {
     /// Nobody else checks the limit of `device` until the result is dropped.
     pub async fn enter_device(&self, device: &DeviceId) -> OwnedMutexGuard<()> {
         self.limits.enter(OutputId::Connect(device.clone())).await
+    }
+
+    /// Nobody else checks the limit of this computer until the result is dropped.
+    pub async fn enter_local(&self) -> OwnedMutexGuard<()> {
+        self.limits.enter(OutputId::Local).await
+    }
+
+    /// The limit for music from `listener` on this computer.
+    pub fn limit_here(&self, listener: Option<&ProfileId>) -> Option<Volume> {
+        limit(&self.settings(), &OutputId::Local, listener)
     }
 
     pub fn played_on(&self, device: &DeviceId, profile: ProfileId) {

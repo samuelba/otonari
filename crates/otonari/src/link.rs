@@ -136,6 +136,10 @@ impl Link {
         done.map_err(text)
     }
 
+    pub async fn play_here(self, enabled: bool) -> Result<()> {
+        self.changing()?.play_here(enabled).await.map_err(text)
+    }
+
     pub async fn sonos_accounts(self) -> Result<Vec<SonosAccount>> {
         self.changing()?.sonos_accounts().await.map_err(text)
     }
@@ -174,6 +178,8 @@ mod tests {
         assert_eq!(link.clone().sonos_accounts().await.unwrap_err(), refused);
         let linked = link.clone().link_sonos(sam, 1).await;
         assert_eq!(linked.unwrap_err(), refused);
+        let played = link.clone().play_here(true).await;
+        assert_eq!(played.unwrap_err(), refused);
         let added = link.set(|engine| engine.add_person("Sam"));
         assert_eq!(added.unwrap_err(), refused);
         assert!(link.settings().people.is_empty());

@@ -30,6 +30,9 @@ pub struct Queue {
     pub current: Option<u32>,
     /// Changes with the queue. Commands name it, so that they never hit another track.
     pub version: u32,
+    /// Whether other apps may only look at it.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

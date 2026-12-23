@@ -1,6 +1,7 @@
 //! The state, who is told about it, and what runs in the background.
 
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU16;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -15,6 +16,7 @@ use tokio::sync::{Notify, broadcast, mpsc};
 use tokio::task::{AbortHandle, JoinHandle};
 
 use crate::limit::Limits;
+use crate::local::Local;
 use crate::logins::Logins;
 use crate::settings::Person;
 use crate::start::Starts;
@@ -30,6 +32,8 @@ pub struct Config {
     /// Where Spotify is. Only tests change it.
     pub spotify: Endpoints,
     pub sonos: Timing,
+    /// To play on this computer. `None` where nobody listens, such as on a server.
+    pub local: Option<otonari_soloist::Config>,
 }
 
 impl Config {
@@ -38,6 +42,7 @@ impl Config {
             store,
             spotify: Endpoints::default(),
             sonos: Timing::default(),
+            local: None,
         }
     }
 }
@@ -79,7 +84,8 @@ pub(crate) struct Shared {
     /// Which accounts see a Connect device.
     pub devices: Mutex<BTreeMap<DeviceId, Vec<ProfileId>>>,
     pub limits: Limits,
-    pub starts: Starts,
+    pub starts: Arc<Starts>,
+    pub local: Local,
     sleep_timers: Mutex<BTreeMap<OutputId, SleepTimer>>,
     /// Asks for news about Connect devices.
     pub look: Notify,
@@ -90,7 +96,7 @@ pub(crate) struct Shared {
 /// Runs until dropped.
 #[derive(Debug)]
 struct SleepTimer {
-    profile: ProfileId,
+    profile: Option<ProfileId>,
     task: AbortHandle,
 }
 
@@ -131,12 +137,16 @@ impl Engine {
             speakers: Mutex::default(),
             devices: Mutex::default(),
             limits: Limits::default(),
-            starts: Starts::default(),
+            starts: Arc::default(),
+            local: Local::new(config.local),
             sleep_timers: Mutex::default(),
             look: Notify::new(),
         });
         shared.log_everybody_in();
         shared.publish_profiles();
+        if shared.settings().local.enabled {
+            shared.start_soloist();
+        }
         let (sender, updates) = mpsc::channel(64);
         let sonos = tokio::spawn(monitor::run(network, household, sender, changes));
         let others = vec![
@@ -160,14 +170,17 @@ impl Engine {
         (state.snapshot(now_ms()), events)
     }
 
-    /// Tells the speakers that nobody listens any more. Otherwise they keep trying for minutes, which
+    /// Stops playing on this computer, and tells the speakers that nobody listens any more. Otherwise they keep trying for minutes, which
     /// holds up their events for everybody else.
     pub async fn close(&self) {
         self.background.others.iter().for_each(JoinHandle::abort);
         let sonos = lock(&self.background.sonos).take();
-        if let Some(sonos) = sonos {
-            let _ = sonos.await;
-        }
+        let sonos = async {
+            if let Some(sonos) = sonos {
+                let _ = sonos.await;
+            }
+        };
+        tokio::join!(sonos, self.shared.stop_soloist());
     }
 
     pub fn state(&self) -> State {
@@ -290,34 +303,20 @@ impl Shared {
             }
             events
         });
+        self.tell_here(false);
     }
 
-    /// Pauses `device` after `minutes`, if `profile` is still logged in then.
+    /// Has `pause` done after `minutes`, unless `profile` logs out before.
     pub fn start_sleep_timer(
-        self: &Arc<Self>,
+        &self,
         output: &OutputId,
-        device: DeviceId,
-        profile: ProfileId,
+        profile: Option<ProfileId>,
         minutes: NonZeroU16,
+        pause: impl Future<Output = ()> + Send + 'static,
     ) {
-        let (shared, owner) = (Arc::downgrade(self), profile.clone());
         let task = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(u64::from(minutes.get()) * 60)).await;
-            let Some(spotify) = shared
-                .upgrade()
-                .and_then(|shared| shared.spotify(&owner).ok())
-            else {
-                return;
-            };
-            if let Err(error) = spotify.pause(&device).await {
-                tracing::warn!(
-                    error = &error as &dyn std::error::Error,
-                    "the sleep timer could not pause a device"
-                );
-            }
-            if let Some(shared) = shared.upgrade() {
-                shared.look.notify_one();
-            }
+            pause.await;
         });
         let task = task.abort_handle();
         lock(&self.sleep_timers).insert(output.clone(), SleepTimer { profile, task });
@@ -328,7 +327,7 @@ impl Shared {
     }
 
     pub fn cancel_sleep_timers_of(&self, profile: &ProfileId) {
-        lock(&self.sleep_timers).retain(|_, timer| timer.profile != *profile);
+        lock(&self.sleep_timers).retain(|_, timer| timer.profile.as_ref() != Some(profile));
     }
 
     async fn follow_sonos(self: Arc<Self>, mut updates: mpsc::Receiver<Update>) {

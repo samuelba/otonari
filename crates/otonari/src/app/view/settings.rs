@@ -1,6 +1,6 @@
 //! Accounts, limits and looks. The first start walks through the same sections.
 
-use iced::widget::{Column, Row, column, container, row, slider, space, text, text_input, toggler};
+use iced::widget::{Column, Row, column, container, row, slider, space, text, text_input};
 use iced::{Alignment, Length};
 use otonari_core::{Output, OutputId, Profile};
 use otonari_design::space as gap;
@@ -14,9 +14,9 @@ use super::View;
 use crate::desktop::login::REDIRECT;
 
 const SOURCE: &str = "https://github.com/samuelba/otonari";
-const DAY: u64 = 24 * 60 * 60;
+pub(super) const DAY: u64 = 24 * 60 * 60;
 /// Spotify ends every login after half a year. This leaves time to notice.
-const SOON: u64 = 14;
+pub(super) const SOON: u64 = 14;
 const NARROW: f32 = 640.0;
 
 const fn set(setting: Setting) -> Message {
@@ -52,6 +52,7 @@ impl App {
             self.spotify_app(),
             has_client.then(|| self.everybody()),
             has_people.then(|| self.sonos_accounts()),
+            has_people.then(|| self.this_computer()).flatten(),
             finish
         ]
         .spacing(gap::XL)
@@ -68,6 +69,7 @@ impl App {
             self.everybody(),
             self.owners(),
             self.sonos_accounts(),
+            self.this_computer(),
             self.appearance(),
             self.spotify_app(),
             self.about()
@@ -77,7 +79,7 @@ impl App {
         .into()
     }
 
-    fn section_card<'a>(
+    pub(super) fn section_card<'a>(
         &self,
         name: &'a str,
         explanation: Option<&'a str>,
@@ -131,7 +133,7 @@ impl App {
                 "Copy",
                 look,
                 look.text,
-                Some(set(Setting::CopyRedirect))
+                Some(set(Setting::Copy(REDIRECT)))
             )
         ]
         .align_y(Alignment::Center);
@@ -289,20 +291,12 @@ impl App {
     fn limit<'a>(&'a self, person: &'a Profile) -> View<'a> {
         let look = self.look;
         let id = person.id.clone();
-        let switch = toggler(person.volume_cap.is_some())
-            .label("Volume limit")
-            .text_size(14)
-            .size(20)
-            .spacing(gap::S)
-            .on_toggle(move |limited| set(Setting::Limit(id.clone(), limited)))
-            .style(move |_, status| {
-                let is_on = matches!(
-                    status,
-                    toggler::Status::Active { is_toggled: true }
-                        | toggler::Status::Hovered { is_toggled: true }
-                );
-                look.toggle(is_on)
-            });
+        let switch = widget::switch(
+            "Volume limit",
+            person.volume_cap.is_some(),
+            look,
+            move |limited| set(Setting::Limit(id.clone(), limited)),
+        );
         let level = person.volume_cap.map(|cap| {
             let moved = self.setup.limit.as_ref();
             let moved = moved.filter(|(who, _)| *who == person.id);
@@ -475,7 +469,7 @@ impl App {
     }
 }
 
-fn numbered<'a>(number: &'a str, content: View<'a>, look: Look) -> View<'a> {
+pub(super) fn numbered<'a>(number: &'a str, content: View<'a>, look: Look) -> View<'a> {
     row![text(number).size(14).color(look.accent_text), content]
         .spacing(gap::M)
         .align_y(Alignment::Center)

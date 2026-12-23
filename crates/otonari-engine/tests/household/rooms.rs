@@ -41,6 +41,7 @@ async fn everything_is_remembered() {
         config,
         directory,
         world: _world,
+        computer: _computer,
     } = Home::set_up().await;
     let before = engine.state().profiles().clone();
     let settings = engine.settings();

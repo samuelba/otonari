@@ -152,6 +152,7 @@ fn a_chosen_room_that_is_gone_is_not_replaced() {
         "sonos:RINCON_2",
         "sonos:RINCON_4",
         "connect:phone",
+        "local",
     ] {
         let output = id.parse().unwrap();
         let _ = app.update(Message::Told(Event::OutputGone { output }));
@@ -393,7 +394,7 @@ fn a_new_room_appears() {
     let mut app = app();
     let output = Output::new(room("RINCON_9"), "Attic");
     let _ = app.update(Message::Told(Event::OutputChanged { output }));
-    assert_eq!(app.state.outputs().len(), 6);
+    assert_eq!(app.state.outputs().len(), 7);
 }
 
 #[tokio::test]

@@ -6,8 +6,8 @@ use iced::{Color, Size, mouse};
 use iced_test::core::renderer::Headless;
 use iced_test::runtime::user_interface::{Cache, UserInterface};
 use otonari_core::{
-    Answer, Entry, Event, Item, MediaUri, Output, Page as Part, Playback, Profile, Queue, Repeat,
-    SearchResults, State, Status, Volume,
+    Answer, Entry, Event, Item, LocalPlayer, LocalStage, MediaUri, Output, OutputId, Page as Part,
+    Playback, Profile, Queue, Repeat, SearchResults, State, Status, Volume,
 };
 use otonari_design::Scheme;
 use otonari_engine::SonosAccount;
@@ -127,11 +127,20 @@ fn household() -> Event {
         volume: Volume::new(60),
         ..Output::new("connect:phone".parse().unwrap(), "Robin's Phone")
     };
+    let computer = Output {
+        volume: Volume::new(35),
+        ..Output::new(OutputId::Local, "This computer")
+    };
     let mut kids = person("kids", "Kids");
     kids.volume_cap = Some(Volume::new(25));
     Event::Snapshot {
-        outputs: vec![living, kitchen, nursery, study, phone],
+        outputs: vec![living, kitchen, nursery, study, phone, computer],
         profiles: vec![person("alex", "Alex"), kids],
+        local: Some(LocalPlayer {
+            stage: LocalStage::Ready,
+            until: Some(now_ms() / 1000 + 5 * 24 * 60 * 60 + 60),
+            profile: Some("alex".parse().unwrap()),
+        }),
         now_ms: now_ms(),
     }
 }
@@ -206,6 +215,7 @@ pub fn demo(scheme: Scheme, size: Size) -> App {
         items: songs(),
         current: Some(1),
         version: 7,
+        read_only: false,
     };
     app.queue = Some(("sonos:RINCON_1".parse().unwrap(), Ok(queue)));
     app.heart = Some((alex, uri("track", 1), true));
@@ -459,4 +469,29 @@ fn an_empty_household_explains_itself() {
     draw(&mut app, "empty", None);
     app.page = Page::Rooms;
     draw(&mut app, "empty-rooms", None);
+}
+
+#[test]
+fn this_computer_asks_for_what_is_missing() {
+    let mut app = on(Page::Settings, Scheme::Dark, Size::new(900.0, 2600.0));
+    for (stage, name, shows) in [
+        (LocalStage::Off, "computer-off", None),
+        (
+            LocalStage::NotInstalled,
+            "computer-install",
+            Some("Get Soloist"),
+        ),
+        (LocalStage::NoKey, "computer-key", None),
+        (LocalStage::Unpaired, "computer-pair", None),
+        (LocalStage::Taken, "computer-taken", None),
+        (LocalStage::Expired, "computer-expired", Some("Get Soloist")),
+    ] {
+        let local = Some(LocalPlayer {
+            stage,
+            ..LocalPlayer::default()
+        });
+        let _ = app.update(Message::Told(Event::LocalChanged { local }));
+        let messages = draw(&mut app, name, shows);
+        assert_eq!(messages.len(), usize::from(shows.is_some()), "{name}");
+    }
 }

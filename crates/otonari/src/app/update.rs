@@ -67,6 +67,7 @@ impl App {
 
     fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::Told(Event::QueueChanged { .. }) => return self.refresh_queue(),
             Message::Told(event) => self.reported(event),
             Message::Go(page) => return self.go(page),
             Message::Back => return self.back(),
@@ -571,7 +572,7 @@ impl App {
             return Task::none();
         }
         match self.leader().map(|leader| leader.id.clone()) {
-            Some(output @ OutputId::Sonos(_)) => {
+            Some(output @ (OutputId::Sonos(_) | OutputId::Local)) => {
                 Task::perform(self.link.clone().queue(output.clone()), move |queue| {
                     Message::QueueLoaded(output.clone(), queue)
                 })

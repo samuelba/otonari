@@ -7,6 +7,7 @@ mod connect;
 pub mod engine;
 pub mod error;
 mod limit;
+mod local;
 mod logins;
 mod play;
 pub mod settings;
@@ -17,6 +18,7 @@ pub mod store;
 
 pub use engine::{Config, Engine};
 pub use error::EngineError;
+pub use otonari_soloist as soloist;
 pub use settings::{Person, Settings};
 pub use setup::SonosAccount;
 pub use store::Store;

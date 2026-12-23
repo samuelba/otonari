@@ -93,7 +93,7 @@ impl App {
         } else {
             (Icon::Down, "More")
         };
-        let more = matches!(leader, OutputId::Sonos(_)).then(|| {
+        let more = (!matches!(leader, OutputId::Connect(_))).then(|| {
             let expand = Message::Expand(leader.clone());
             widget::icon_button(icon, label, look, look.muted, Some(expand))
         });
@@ -234,7 +234,8 @@ impl App {
             widget::pill(format!("{mark} {name}"), is_member, look, press)
         });
         let members: Vec<_> = members.collect();
-        let together = (!members.is_empty()).then(|| choices("Together with", members, self));
+        let can_group = matches!(leader.id, OutputId::Sonos(_)) && !members.is_empty();
+        let together = can_group.then(|| choices("Together with", members, self));
         let id = &leader.id;
         let sleep = SLEEP.iter().filter_map(|minutes| {
             let minutes = NonZeroU16::new(*minutes)?;
