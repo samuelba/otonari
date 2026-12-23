@@ -5,6 +5,7 @@ use std::num::NonZeroU16;
 use iced::mouse::Interaction;
 use iced::widget::{Column, Row, column, container, mouse_area, row, space};
 use iced::{Alignment, Length};
+use otonari_core::client::stalled;
 use otonari_core::{Action, Output, OutputId, Status};
 use otonari_design::space as gap;
 
@@ -133,7 +134,7 @@ impl App {
         let Some(item) = playback.item.as_ref() else {
             return widget::line("Quiet", 13.0, look.muted);
         };
-        let is_playing = matches!(playback.status, Status::Playing | Status::Loading);
+        let is_playing = playback.status.is_on();
         let action = if is_playing {
             Action::Pause
         } else {
@@ -144,7 +145,7 @@ impl App {
         let names = width - 44.0 - 36.0 - 2.0 * gap::M;
         let title = widget::shorten(&item.title, names, 14.0);
         let artist = widget::shorten(&item.artist, names, 13.0);
-        row![
+        let heard = row![
             widget::cover(picture, 44.0, false, look),
             column![
                 widget::styled_line(title, 14.0, look.text, widget::SEMIBOLD),
@@ -160,8 +161,9 @@ impl App {
             )
         ]
         .spacing(gap::M)
-        .align_y(Alignment::Center)
-        .into()
+        .align_y(Alignment::Center);
+        let hint = stalled(room).map(|text| widget::note(text, look));
+        column![heard, hint].spacing(gap::S).into()
     }
 
     fn volume_of(&self, room: &Output, named: bool) -> View<'_> {

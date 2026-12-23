@@ -319,6 +319,26 @@ fn rooms_and_player_draw_on_a_phone() {
 }
 
 #[test]
+fn a_tab_that_does_not_play_says_what_to_do() {
+    let hint = "Nothing is playing yet. Open the Spotify tab and press play there.";
+    for (page, size, name) in [
+        (Page::Rooms, DESKTOP, "stalled-desktop"),
+        (Page::Playing, TABLET, "stalled-tablet"),
+        (Page::Playing, PHONE, "stalled-phone"),
+    ] {
+        let mut app = on(page, Scheme::Dark, size);
+        let id: OutputId = "connect:phone".parse().unwrap();
+        let mut tab = app.state.outputs()[&id].clone();
+        tab.name = "Web Player (Chrome)".into();
+        tab.playback.status = Status::Stalled;
+        tab.playback.item = songs().into_iter().next();
+        let _ = app.update(Message::Told(Event::OutputChanged { output: tab }));
+        let _ = app.update(Message::Choose(id));
+        draw(&mut app, name, Some(hint));
+    }
+}
+
+#[test]
 fn light_windows_draw() {
     for (page, name) in [
         (Page::Home, "home-light"),

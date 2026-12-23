@@ -232,7 +232,8 @@ impl Shared {
                     Some(limit) => self.turn_down_device(&spotify, device, limit).await,
                     None => true,
                 };
-                if is_quiet || output.playback.status != Status::Playing {
+                let may_sound = matches!(output.playback.status, Status::Playing | Status::Stalled);
+                if is_quiet || !may_sound {
                     Ok(())
                 } else {
                     Err(EngineError::TooLoud(output.name.clone()))

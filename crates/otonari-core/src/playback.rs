@@ -11,7 +11,16 @@ pub enum Status {
     Stopped,
     Loading,
     Playing,
+    /// Told to play, but nothing is heard, such as from a browser tab that sleeps.
+    Stalled,
     Paused,
+}
+
+impl Status {
+    /// Whether the big button pauses.
+    pub const fn is_on(self) -> bool {
+        matches!(self, Self::Playing | Self::Loading | Self::Stalled)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -91,6 +100,7 @@ mod tests {
     fn only_playing_moves_on() {
         assert_eq!(playback(Status::Playing).position_at(52_000), 3_000);
         assert_eq!(playback(Status::Paused).position_at(52_000), 1_000);
+        assert_eq!(playback(Status::Stalled).position_at(52_000), 1_000);
     }
 
     #[test]

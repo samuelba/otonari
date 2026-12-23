@@ -3,6 +3,7 @@
 use std::num::NonZeroU16;
 
 use leptos::prelude::*;
+use otonari_core::client::stalled;
 use otonari_core::{Action, Output, OutputId, Status};
 
 use crate::app::use_app;
@@ -124,6 +125,7 @@ fn Window(id: OutputId) -> impl IntoView {
 #[component]
 fn Heard(#[prop(into)] room: Signal<Option<Output>>) -> impl IntoView {
     let item = Memo::new(move |_| room.with(|room| room.as_ref()?.playback.item.clone()));
+    let hint = Memo::new(move |_| room.with(|room| room.as_ref().and_then(stalled)));
     move || match item.get() {
         None => view! { <p class="note">"Quiet"</p> }.into_any(),
         Some(item) => view! {
@@ -135,6 +137,7 @@ fn Heard(#[prop(into)] room: Signal<Option<Output>>) -> impl IntoView {
                 </span>
                 <RoomPlayButton room/>
             </div>
+            {move || hint.get().map(|text| view! { <Note text/> })}
         }
         .into_any(),
     }

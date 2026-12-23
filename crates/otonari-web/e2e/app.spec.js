@@ -64,6 +64,27 @@ for (const [device, viewport, path] of [
   });
 }
 
+for (const [device, viewport] of Object.entries({ PHONE, DESKTOP })) {
+  test(`a tab that does not play says what to do on a ${device.toLowerCase()}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const first = snapshot();
+    const tab = first.outputs.find(({ id }) => id === "connect:phone");
+    tab.name = "Web Player (Chrome)";
+    tab.playback = { ...tab.playback, status: "stalled", item: songs[0] };
+    await remember(page, { output: tab.id });
+    const { tell } = await household(page, { first });
+    const hint = page.getByText("Nothing is playing yet. Open the Spotify tab and press play there.").filter({ visible: true });
+    await page.goto("/rooms");
+    await expect(hint.first()).toBeVisible();
+    await page.goto("/playing");
+    await expect(hint.first()).toBeVisible();
+    await expect(page.getByRole("slider", { name: "Position" }).filter({ visible: true })).toHaveCount(0);
+    tell({ event: "output_changed", output: { ...tab, playback: { ...tab.playback, status: "playing", measured_at_ms: Date.now() } } });
+    await expect(hint).toHaveCount(0);
+    await expect(page.getByRole("slider", { name: "Position" }).filter({ visible: true }).first()).toBeVisible();
+  });
+}
+
 test("nothing plays until a room is chosen", async ({ page }) => {
   await page.setViewportSize(PHONE);
   const { sent } = await household(page);

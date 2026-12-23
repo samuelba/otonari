@@ -4,6 +4,9 @@ The server runs the same engine as the desktop app, behind a password, with a we
 tablets and other computers. It controls Sonos rooms and Spotify Connect devices. It does not play
 music itself, and the web app does not play it in the browser.
 
+A device called “Web Player” is a tab with open.spotify.com, on any computer with that account.
+Browsers may not let a tab in the background start music. Otonari then asks to press play there once.
+
 Run it at home: it has to reach the speakers, and they have to reach it.
 
 ## With Docker Compose

@@ -246,7 +246,8 @@ pub struct Place {
     /// Tells apart rooms with the same name. Works wherever a name does.
     pub id: String,
     pub kind: Kind,
-    /// `stopped`, `loading`, `playing` or `paused`
+    /// `stopped`, `loading`, `playing`, `paused` or `stalled`: Spotify says it plays, but nothing is
+    /// heard until somebody presses play on the device itself
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub song: Option<Song>,
@@ -291,6 +292,7 @@ impl Place {
                 Status::Stopped => "stopped",
                 Status::Loading => "loading",
                 Status::Playing => "playing",
+                Status::Stalled => "stalled",
                 Status::Paused => "paused",
             },
             song: playback.item.as_ref().map(Song::from),

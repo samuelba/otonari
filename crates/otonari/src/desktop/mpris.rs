@@ -235,7 +235,7 @@ impl Player {
     #[zbus(property)]
     fn playback_status(&self) -> &'static str {
         match self.playback().status {
-            Status::Playing | Status::Loading => "Playing",
+            Status::Playing | Status::Loading | Status::Stalled => "Playing",
             Status::Paused => "Paused",
             Status::Stopped => "Stopped",
         }

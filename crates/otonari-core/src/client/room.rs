@@ -2,6 +2,24 @@
 
 use crate::{Output, OutputId, ProfileId, State, Status};
 
+/// What Spotify calls a browser tab, followed by the browser.
+const BROWSER_TAB: &str = "Web Player";
+
+/// What to do when `room` should play but nothing is heard. Only the device itself can help.
+pub fn stalled(room: &Output) -> Option<String> {
+    if room.playback.status != Status::Stalled {
+        return None;
+    }
+    let place = if room.name.starts_with(BROWSER_TAB) {
+        "the Spotify tab".into()
+    } else {
+        format!("Spotify on {}", room.name)
+    };
+    Some(format!(
+        "Nothing is playing yet. Open {place} and press play there."
+    ))
+}
+
 /// Where music plays and from whose account, as chosen when it was asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
@@ -22,8 +40,7 @@ impl Followed {
     /// The room to follow now: where something plays, unless the last one is still good.
     #[must_use]
     pub fn follow(self, state: &State) -> Self {
-        let plays =
-            |output: &Output| matches!(output.playback.status, Status::Playing | Status::Loading);
+        let plays = |output: &Output| output.playback.status.is_on();
         let room = self.room.as_ref().and_then(|room| state.leader(room));
         if room.is_some_and(|room| self.is_used || plays(room)) {
             return self;
@@ -111,6 +128,24 @@ mod tests {
         ]
         .into_iter()
         .fold(State::default(), State::apply)
+    }
+
+    #[test]
+    fn a_stalled_device_says_what_to_do() {
+        let hint = |name: &str, status| {
+            let mut output = Output::new("connect:tab".parse().unwrap(), name);
+            output.playback.status = status;
+            stalled(&output)
+        };
+        assert_eq!(
+            hint("Web Player (Chrome)", Status::Stalled).unwrap(),
+            "Nothing is playing yet. Open the Spotify tab and press play there."
+        );
+        assert_eq!(
+            hint("Robin's Phone", Status::Stalled).unwrap(),
+            "Nothing is playing yet. Open Spotify on Robin's Phone and press play there."
+        );
+        assert_eq!(hint("Web Player (Chrome)", Status::Playing), None);
     }
 
     #[test]
