@@ -16,7 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends brotli ca-certi
   && rustup target add wasm32-unknown-unknown
 WORKDIR /otonari
 COPY . .
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+# Builds that run at the same time cannot share downloads: cargo locks them outside of the cache.
+RUN --mount=type=cache,id=otonari-web-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=otonari-web,target=/otonari/target \
     cd crates/otonari-web && trunk build --release --dist /web
 
@@ -24,7 +25,7 @@ FROM rust AS server
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends cmake g++ make
 COPY . .
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,id=otonari-server-registry-${TARGETARCH},target=/usr/local/cargo/registry \
     --mount=type=cache,id=otonari-server-${TARGETARCH},target=/otonari/target \
     cargo build --release --locked -p otonari-server \
   && cp target/release/otonari-server /otonari-server \
