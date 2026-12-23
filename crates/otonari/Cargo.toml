@@ -37,3 +37,63 @@ tempfile = "3"
 
 [lints]
 workspace = true
+
+[package.metadata.deb]
+name = "otonari"
+maintainer = "Samuel Bachmann <samuel.bachmann@gmail.com>"
+copyright = "2026, Samuel Bachmann"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+Otonari plays Spotify on Sonos rooms, on Spotify Connect devices and on this computer, with a \
+Spotify account per room. It needs Spotify Premium and a client ID of your own. Playing on this \
+computer also needs Spotify Soloist, which this package does not contain."""
+section = "sound"
+priority = "optional"
+revision = ""
+# Otonari opens these while it runs, so nothing finds them by looking at the program.
+depends = "$auto, ca-certificates, libxkbcommon0, libwayland-client0 | libx11-6"
+recommends = "libwayland-client0, libwayland-egl1, libegl1, libvulkan1, mesa-vulkan-drivers, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0, xdg-utils, xdg-desktop-portal"
+assets = [
+    ["target/release/otonari", "usr/bin/", "755"],
+    ["../../packaging/dev.samuelba.Otonari.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/dev.samuelba.Otonari.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["../../packaging/icons/hicolor/scalable/apps/dev.samuelba.Otonari.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["../../packaging/icons/hicolor/symbolic/apps/dev.samuelba.Otonari-symbolic.svg", "usr/share/icons/hicolor/symbolic/apps/", "644"],
+    ["../../README.md", "usr/share/doc/otonari/", "644"],
+    ["../../assets/icons/LICENSE.txt", "usr/share/doc/otonari/LICENSE-lucide.txt", "644"],
+    ["../../assets/fonts/OFL.txt", "usr/share/doc/otonari/LICENSE-noto-sans.txt", "644"],
+]
+
+[package.metadata.generate-rpm]
+license = "MIT AND ISC AND OFL-1.1"
+summary = "One player for Spotify and Sonos"
+assets = [
+    { source = "target/release/otonari", dest = "/usr/bin/otonari", mode = "755" },
+    { source = "../../packaging/dev.samuelba.Otonari.desktop", dest = "/usr/share/applications/dev.samuelba.Otonari.desktop", mode = "644" },
+    { source = "../../packaging/dev.samuelba.Otonari.metainfo.xml", dest = "/usr/share/metainfo/dev.samuelba.Otonari.metainfo.xml", mode = "644" },
+    { source = "../../packaging/icons/hicolor/scalable/apps/dev.samuelba.Otonari.svg", dest = "/usr/share/icons/hicolor/scalable/apps/dev.samuelba.Otonari.svg", mode = "644" },
+    { source = "../../packaging/icons/hicolor/symbolic/apps/dev.samuelba.Otonari-symbolic.svg", dest = "/usr/share/icons/hicolor/symbolic/apps/dev.samuelba.Otonari-symbolic.svg", mode = "644" },
+    { source = "../../README.md", dest = "/usr/share/doc/otonari/README.md", mode = "644", doc = true },
+    { source = "../../LICENSE", dest = "/usr/share/licenses/otonari/LICENSE", mode = "644" },
+    { source = "../../assets/icons/LICENSE.txt", dest = "/usr/share/licenses/otonari/LICENSE-lucide.txt", mode = "644" },
+    { source = "../../assets/fonts/OFL.txt", dest = "/usr/share/licenses/otonari/LICENSE-noto-sans.txt", mode = "644" },
+]
+
+# Otonari opens these while it runs, so nothing finds them by looking at the program.
+[package.metadata.generate-rpm.requires]
+ca-certificates = "*"
+libxkbcommon = "*"
+
+[package.metadata.generate-rpm.recommends]
+libwayland-client = "*"
+libwayland-egl = "*"
+libglvnd-egl = "*"
+vulkan-loader = "*"
+mesa-vulkan-drivers = "*"
+libX11 = "*"
+libX11-xcb = "*"
+libXcursor = "*"
+libXi = "*"
+libxkbcommon-x11 = "*"
+xdg-utils = "*"
+xdg-desktop-portal = "*"

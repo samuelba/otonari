@@ -7,10 +7,25 @@
 Otonari (お隣, next door, and 音鳴り, sounding) is a music player for Linux that brings Spotify and
 Sonos together. Pick the music, the room, and whose Spotify account plays there.
 
-> [!NOTE]
-> Otonari is in early development. There is nothing to install yet.
+![Otonari's home page in the dark appearance, with playlists in the middle and every room at the side](docs/screenshots/home-dark.png)
 
-## What it will do
+<details>
+<summary>More pictures</summary>
+
+![What plays now, with the queue next to it](docs/screenshots/playing-dark.png)
+![The home page in the light appearance](docs/screenshots/home-light.png)
+
+The web app on a phone:
+
+<p>
+  <img src="docs/screenshots/phone-home.png" width="32%" alt="The home page on a phone">
+  <img src="docs/screenshots/phone-playing.png" width="32%" alt="What plays now, on a phone">
+  <img src="docs/screenshots/phone-rooms.png" width="32%" alt="The rooms on a phone, in the light appearance">
+</p>
+
+</details>
+
+## What it does
 
 - Play Spotify on this computer, on Sonos rooms and on Spotify Connect devices
 - Control Sonos over your own network, with changes from the Sonos app showing up at once
@@ -34,6 +49,46 @@ Otonari is not made, endorsed or supported by Spotify or Sonos.
   assistant" and not to feed its content into AI models. It does not mention MCP, so turning it on
   may break the policy, and Spotify could block your client ID.
 
+## Install it
+
+The [latest release](https://github.com/samuelba/otonari/releases/latest) has files for x86_64 and
+aarch64. They need glibc 2.35 or newer, as in Ubuntu 22.04, Debian 12 and Fedora 36.
+
+| | |
+|---|---|
+| Fedora | `sudo dnf install ./otonari-*.rpm` |
+| Debian, Ubuntu | `sudo apt install ./otonari_*.deb` |
+| Others | Unpack `otonari-*-linux.tar.gz` and run `./install.sh` in it. It installs for you alone, without sudo, and `./install.sh --uninstall` removes it |
+
+Before you change from the tarball to a package, run `./install.sh --uninstall`, or the menu keeps
+opening the old one. Settings and logins stay.
+
+Then open Otonari. It explains how to get a client ID and finds the speakers in your network by
+itself. When a firewall keeps speakers from reporting changes, Otonari asks them every few seconds
+instead.
+
+Otonari does not update itself. To update, install the newer file the same way.
+
+For phones and tablets, run the [server](docs/server.md). Its image is
+`ghcr.io/samuelba/otonari`.
+
+### Check the download
+
+Every release has `SHA256SUMS`, signed with [minisign](https://jedisct1.github.io/minisign/). The
+key is in [`packaging/minisign.pub`](packaging/minisign.pub):
+
+```sh
+minisign -V -p minisign.pub -m SHA256SUMS -x SHA256SUMS.minisig
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+GitHub also confirms that a file or image was built from this repository:
+
+```sh
+gh attestation verify otonari-*.rpm --repo samuelba/otonari
+gh attestation verify oci://ghcr.io/samuelba/otonari:latest --repo samuelba/otonari
+```
+
 ## Development
 
 ```sh
@@ -43,9 +98,11 @@ cargo clippy --workspace --all-targets
 
 [docs/server.md](docs/server.md) is about the server and its web app,
 [docs/agent.md](docs/agent.md) about AI agents, and [docs/sonos.md](docs/sonos.md) explains how
-Otonari chooses the Spotify account on Sonos.
+Otonari chooses the Spotify account on Sonos. [docs/release.md](docs/release.md) is about making a
+release.
 
 ## License
 
 [MIT](LICENSE). The icons in `assets/icons` are from [Lucide](https://lucide.dev), under the
-[ISC license](assets/icons/LICENSE.txt).
+[ISC license](assets/icons/LICENSE.txt). The desktop app contains
+[Noto Sans](https://fonts.google.com/noto), under the [Open Font License](assets/fonts/OFL.txt).

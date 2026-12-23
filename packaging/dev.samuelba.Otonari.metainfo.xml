@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.samuelba.Otonari</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Otonari</name>
+  <summary>One player for Spotify and Sonos</summary>
+  <description>
+    <p>
+      Otonari brings Spotify and Sonos together. Pick the music, the room, and whose Spotify account
+      plays there.
+    </p>
+    <ul>
+      <li>Plays Spotify on Sonos rooms, on Spotify Connect devices and on this computer</li>
+      <li>Controls Sonos over your own network, and shows changes from the Sonos app at once</li>
+      <li>Uses a different Spotify account per room, with a volume limit where you want one</li>
+      <li>Groups rooms and stops the music with a sleep timer</li>
+    </ul>
+    <p>
+      You need Spotify Premium and a client ID of your own from the Spotify developer dashboard.
+      Playing on this computer also needs Spotify Soloist, which you install yourself. Otonari is not
+      made, endorsed or supported by Spotify or Sonos.
+    </p>
+  </description>
+  <launchable type="desktop-id">dev.samuelba.Otonari.desktop</launchable>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Home, with every room at the side</caption>
+      <image type="source" width="1920" height="1230">https://raw.githubusercontent.com/samuelba/otonari/main/docs/screenshots/home-dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>What plays now, and what comes next</caption>
+      <image type="source" width="1920" height="1230">https://raw.githubusercontent.com/samuelba/otonari/main/docs/screenshots/playing-dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The light appearance</caption>
+      <image type="source" width="1920" height="1230">https://raw.githubusercontent.com/samuelba/otonari/main/docs/screenshots/home-light.png</image>
+    </screenshot>
+  </screenshots>
+  <url type="homepage">https://github.com/samuelba/otonari</url>
+  <url type="bugtracker">https://github.com/samuelba/otonari/issues</url>
+  <url type="vcs-browser">https://github.com/samuelba/otonari</url>
+  <developer id="dev.samuelba">
+    <name>Samuel Bachmann</name>
+  </developer>
+  <provides>
+    <binary>otonari</binary>
+  </provides>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Player</category>
+  </categories>
+  <branding>
+    <color type="primary" scheme_preference="light">#f5f1e9</color>
+    <color type="primary" scheme_preference="dark">#14161d</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+</component>

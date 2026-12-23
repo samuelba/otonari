@@ -1,0 +1,62 @@
+name: Dist
+
+# Builds the tarball, the .deb and the .rpm, so that problems show up before a release. The release
+# workflow calls this one and attaches the files.
+on:
+  pull_request:
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - crates/otonari/Cargo.toml
+      - packaging/**
+      - scripts/**
+      - .github/workflows/dist.yml
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dist-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends appstream desktop-file-utils shellcheck
+      - run: desktop-file-validate packaging/*.desktop
+      - run: appstreamcli validate --no-net packaging/*.metainfo.xml
+      - run: shellcheck scripts/*.sh packaging/*.sh
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04 has an old glibc, so the program also runs on older distributions.
+          - os: ubuntu-22.04
+            arch: x86_64
+          - os: ubuntu-22.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb,cargo-generate-rpm
+      - run: sudo apt-get update && sudo apt-get install -y cmake cpio dpkg-dev rpm rpm2cpio
+      - run: ./scripts/package.sh
+      - run: ./scripts/check-packages.sh dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error

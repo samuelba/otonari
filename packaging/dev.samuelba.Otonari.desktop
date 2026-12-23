@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Otonari
+GenericName=Music Player
+Comment=Play Spotify on this computer and on Sonos
+Exec=otonari
+Icon=dev.samuelba.Otonari
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;player;spotify;sonos;speaker;room;multiroom;connect;
+StartupNotify=true
+StartupWMClass=dev.samuelba.Otonari
+SingleMainWindow=true
