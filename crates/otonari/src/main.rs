@@ -1,0 +1,63 @@
+//! Otonari's desktop app.
+
+mod app;
+mod desktop;
+mod link;
+mod paths;
+
+use std::path::PathBuf;
+
+use anyhow::Context as _;
+use clap::Parser;
+use otonari_engine::{Config, Engine, Store};
+use tracing_subscriber::EnvFilter;
+
+pub const APP_ID: &str = "dev.samuelba.Otonari";
+/// Graphics drivers warn about things nobody can do anything about.
+const DEFAULT_LOG: &str = "error,otonari=warn,otonari_engine=warn,otonari_sonos=warn";
+
+/// One player for Spotify and Sonos.
+#[derive(Debug, Parser)]
+#[command(version)]
+struct Cli {
+    /// Where settings and logins are kept
+    #[arg(long, value_name = "FOLDER")]
+    data: Option<PathBuf>,
+    /// Show everything, but change nothing: no music, no volume, no settings
+    #[arg(long)]
+    look_only: bool,
+}
+
+fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG)),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+    let cli = Cli::parse();
+    let folder = cli.data.or_else(paths::data);
+    let folder = folder.context("there is no home folder to keep the settings in")?;
+    let store = Store::open(&folder).context("cannot open the settings folder")?;
+    let runtime = tokio::runtime::Runtime::new()?;
+    // Two engines would overwrite each other's logins.
+    let Some(_only_one) = paths::lock(&folder)? else {
+        // The window that is open could change things.
+        anyhow::ensure!(
+            !cli.look_only,
+            "Otonari is already running, close it to look only"
+        );
+        return runtime
+            .block_on(desktop::mpris::raise_the_other())
+            .context("Otonari is already running, but its window did not come up");
+    };
+    let _inside = runtime.enter();
+    let engine = Engine::start(Config::new(store)).context("cannot start")?;
+    let link = if cli.look_only {
+        link::Link::only_looking(engine)
+    } else {
+        link::Link::new(engine)
+    };
+    app::run(link, folder.join("window.json"))?;
+    Ok(())
+}

@@ -86,7 +86,9 @@ impl Shared {
                     logins.active.insert(id.clone(), self.keep(id, spotify));
                 }
                 Ok(None) => {}
-                Err(error) => tracing::error!(%error, profile = %id, "cannot read a login"),
+                Err(error) => {
+                    tracing::error!(error = &error as &dyn std::error::Error, profile = %id, "cannot read a login");
+                }
             }
         }
     }
@@ -194,7 +196,7 @@ impl Shared {
                 tracing::warn!(%profile, "a Spotify login has ended");
                 logins.active.remove(profile);
                 if let Err(error) = self.store.delete_login(profile) {
-                    tracing::error!(%error, %profile, "cannot delete a login");
+                    tracing::error!(error = &error as &dyn std::error::Error, %profile, "cannot delete a login");
                 }
             }
             drop(logins);
@@ -220,7 +222,7 @@ impl Shared {
                     return;
                 }
                 if let Err(error) = shared.store.save_login(&id, &tokens.borrow_and_update()) {
-                    tracing::error!(%error, profile = %id, "cannot save a login");
+                    tracing::error!(error = &error as &dyn std::error::Error, profile = %id, "cannot save a login");
                 }
             }
         });

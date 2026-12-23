@@ -31,6 +31,16 @@ pub struct Config {
     pub sonos: Timing,
 }
 
+impl Config {
+    pub fn new(store: Store) -> Self {
+        Self {
+            store,
+            spotify: Endpoints::default(),
+            sonos: Timing::default(),
+        }
+    }
+}
+
 /// Clones share everything. The background work ends with the last one.
 #[derive(Debug, Clone)]
 pub struct Engine {
@@ -270,7 +280,10 @@ impl Shared {
                 return;
             };
             if let Err(error) = spotify.pause(&device).await {
-                tracing::warn!(%error, "the sleep timer could not pause a device");
+                tracing::warn!(
+                    error = &error as &dyn std::error::Error,
+                    "the sleep timer could not pause a device"
+                );
             }
             if let Some(shared) = shared.upgrade() {
                 shared.look.notify_one();

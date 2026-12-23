@@ -68,13 +68,19 @@ impl Engine {
         self.shared.change_person(id, |person| person.name = name)
     }
 
-    pub fn set_volume_cap(&self, id: &ProfileId, cap: Option<Volume>) -> Result<(), EngineError> {
+    /// What is louder now is turned down at once.
+    pub async fn set_volume_cap(
+        &self,
+        id: &ProfileId,
+        cap: Option<Volume>,
+    ) -> Result<(), EngineError> {
         self.shared
-            .change_person(id, |person| person.volume_cap = cap)
+            .change_person(id, |person| person.volume_cap = cap)?;
+        self.shared.apply_limits().await
     }
 
-    /// Whose account plays in `room` unless told otherwise.
-    pub fn set_room_owner(
+    /// Whose account plays in `room` unless told otherwise. Their limit holds there at once.
+    pub async fn set_room_owner(
         &self,
         room: &OutputId,
         owner: Option<&ProfileId>,
@@ -88,7 +94,8 @@ impl Engine {
                 None => settings.rooms.remove(room),
             };
             Ok(())
-        })
+        })?;
+        self.shared.apply_limits().await
     }
 
     /// The page where `id` allows Otonari to use their account. Spotify then sends the browser to
@@ -142,7 +149,8 @@ impl Engine {
             }
             settings.person_mut(id)?.sonos = Some(account);
             Ok(())
-        })
+        })?;
+        self.shared.apply_limits().await
     }
 
     async fn libraries(&self) -> Vec<Library> {
@@ -164,7 +172,7 @@ impl Engine {
                 }
                 Err(error) => {
                     let error = self.shared.failed(&owner, &spotify, error);
-                    tracing::warn!(%error, %owner, "cannot compare a library with Sonos");
+                    tracing::warn!(error = &error as &dyn std::error::Error, %owner, "cannot compare a library with Sonos");
                 }
             }
         }

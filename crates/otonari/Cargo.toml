@@ -1,0 +1,37 @@
+[package]
+name = "otonari"
+description = "One player for Spotify and Sonos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+axum = { workspace = true, features = ["query"] }
+clap = { version = "4", features = ["derive"] }
+directories = "6"
+futures = "0.3"
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "image-without-codecs", "advanced", "wayland", "x11", "web-colors"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+otonari-core.workspace = true
+otonari-design.workspace = true
+otonari-engine.workspace = true
+otonari-spotify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
+
+[dev-dependencies]
+iced_test = "0.14"
+tempfile = "3"
+
+[lints]
+workspace = true

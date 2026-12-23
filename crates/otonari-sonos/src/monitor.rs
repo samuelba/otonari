@@ -93,9 +93,15 @@ pub async fn run(network: Network, config: Config, updates: mpsc::Sender<Update>
         match error {
             Interrupted::Closed => return,
             // Another room may still answer, so the rooms stay until none does.
-            Interrupted::Lost(_) => tracing::info!(%error, "asking another Sonos speaker"),
+            Interrupted::Lost(_) => tracing::info!(
+                error = &error as &dyn std::error::Error,
+                "asking another Sonos speaker"
+            ),
             _ => {
-                tracing::warn!(%error, "lost the Sonos household, trying again");
+                tracing::warn!(
+                    error = &error as &dyn std::error::Error,
+                    "lost the Sonos household, trying again"
+                );
                 if household.set_rooms(Vec::new(), None).await.is_err() {
                     return;
                 }
@@ -193,7 +199,9 @@ impl Household {
             match speaker.rooms().await {
                 Ok(rooms) if !rooms.is_empty() => return Some((speaker, rooms)),
                 Ok(_) => {}
-                Err(error) => tracing::debug!(%error, %address, "not a usable speaker"),
+                Err(error) => {
+                    tracing::debug!(error = &error as &dyn std::error::Error, %address, "not a usable speaker");
+                }
             }
         }
         None

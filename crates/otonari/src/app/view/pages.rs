@@ -1,0 +1,385 @@
+//! Home, search, the library, what is in it, and the queue.
+
+use std::num::NonZeroU32;
+
+use iced::widget::{Column, Row, button, column, container, row, space, text, text_input};
+use iced::{Alignment, Length};
+use otonari_core::{Action, Entry, Item, MediaKind, OutputId, PlayMode};
+use otonari_design::{radius, space as gap};
+
+use super::super::icon::Icon;
+use super::super::shelf::{List, Shelf};
+use super::super::{App, Message, Page, SEARCH, art, widget};
+use super::lists::Track;
+use super::{Layout, View};
+
+impl App {
+    pub(super) fn home(&self) -> View<'_> {
+        let look = self.look;
+        let Some(viewer) = self.viewer() else {
+            return self.nobody();
+        };
+        let greeting = format!("Hello, {}", self.name(viewer));
+        let people = (self.layout() != Layout::Desktop).then(|| self.people());
+        let mut page = column![widget::title(greeting, look), people].spacing(gap::XL);
+        for shelf in super::super::update::HOME {
+            if let Some(section) = self.section(&shelf) {
+                page = page.push(section);
+            }
+        }
+        page.into()
+    }
+
+    fn section(&self, shelf: &Shelf) -> Option<View<'_>> {
+        let look = self.look;
+        let list = self.shelf(shelf)?;
+        let (name, all) = match shelf {
+            Shelf::Recent => ("Jump back in", None),
+            Shelf::Playlists => ("Playlists", Some(Page::Library(Shelf::Playlists))),
+            Shelf::TopTracks => ("Played the most", None),
+            _ => ("Favourite artists", None),
+        };
+        let content: View<'_> = if let Some(error) = &list.error {
+            self.trouble(error, Some(Message::Go(Page::Home)))
+        } else if !list.entries.is_empty() {
+            self.covers(list.entries.iter(), Some(1))
+        } else if list.tracks.is_empty() {
+            // An empty library needs no headings.
+            list.loading.then(|| widget::note("Loading…", self.look))?
+        } else if *shelf == Shelf::Recent {
+            self.recent(&list.tracks)
+        } else {
+            let tracks = list.tracks.iter().take(5);
+            Column::with_children(tracks.map(|item| self.single(item))).into()
+        };
+        let all = all.map(|page| {
+            button(text("See all").size(13).color(look.accent_text))
+                .padding([gap::XS, gap::S])
+                .on_press(Message::Go(page))
+                .style(move |_, status| look.ghost(status, false, radius::CONTROL))
+        });
+        let head = row![
+            widget::heading(name, look),
+            space().width(Length::Fill),
+            all
+        ]
+        .align_y(Alignment::Center);
+        Some(column![head, content].spacing(gap::M).into())
+    }
+
+    /// The last tracks as wide tiles, each once.
+    fn recent<'a>(&'a self, tracks: &'a [Item]) -> View<'a> {
+        let look = self.look;
+        let width = self.width();
+        let min = 240.0;
+        let columns = widget::columns(width, min);
+        let mut seen: Vec<&Item> = Vec::new();
+        for item in tracks {
+            if item.uri.is_some() && !seen.iter().any(|other| other.uri == item.uri) {
+                seen.push(item);
+            }
+        }
+        let most = if columns == 1 { 4 } else { columns * 2 };
+        #[allow(clippy::cast_precision_loss)] // a handful of columns
+        let names = width / columns as f32 - 110.0;
+        let tiles = seen.into_iter().take(most).map(|item| {
+            let picture = self.covers.get(item.art_url.as_ref(), art::Size::Row);
+            let picture = picture.map(|picture| picture.handle.clone());
+            let ink = if self.is_playing(item.uri.as_ref()) {
+                look.lamp_text
+            } else {
+                look.text
+            };
+            let title = widget::shorten(&item.title, names, 14.0);
+            let artist = widget::shorten(&item.artist, names, 13.0);
+            let content = row![
+                widget::cover(picture, 52.0, false, look),
+                column![
+                    widget::styled_line(title, 14.0, ink, widget::SEMIBOLD),
+                    widget::line(artist, 13.0, look.muted)
+                ]
+                .spacing(2)
+            ]
+            .spacing(gap::M)
+            .align_y(Alignment::Center);
+            let play =
+                |uri: &otonari_core::MediaUri| Message::Play(vec![uri.clone()], PlayMode::Now);
+            button(content)
+                .width(Length::Fill)
+                .padding(gap::S)
+                .on_press_maybe(item.uri.as_ref().map(play))
+                .style(move |_, status| {
+                    let mut style = look.ghost(status, false, radius::CARD);
+                    style.background.get_or_insert(look.surface[0].into());
+                    style
+                })
+                .into()
+        });
+        widget::tiles(tiles, width, min)
+    }
+
+    /// Instead of a library when nobody is logged in.
+    fn nobody(&self) -> View<'_> {
+        let look = self.look;
+        if !self.connected {
+            return widget::note("Loading…", look);
+        }
+        let content = column![
+            widget::heading("Nobody is logged in to Spotify", look),
+            widget::note(
+                "Search and libraries need a login. Rooms can be controlled without one.",
+                look
+            ),
+            widget::primary(
+                Some(Icon::LogIn),
+                "Log in",
+                look,
+                Some(Message::Go(Page::Settings))
+            )
+        ]
+        .spacing(gap::M);
+        container(content)
+            .padding(gap::XL)
+            .width(Length::Fill)
+            .style(move |_| look.card())
+            .into()
+    }
+
+    pub(super) fn search_page(&self) -> View<'_> {
+        let look = self.look;
+        if self.viewer().is_none() {
+            return self.nobody();
+        }
+        let field = text_input("Songs, artists, albums, playlists", &self.search.text)
+            .id(SEARCH)
+            .on_input(Message::Search)
+            .size(16)
+            .padding([gap::M, gap::L])
+            .style(move |_, status| look.input(status));
+        let mut page = column![field].spacing(gap::XL);
+        if let Some(error) = &self.search.error {
+            let again = Message::Search(self.search.text.clone());
+            return page.push(self.trouble(error, Some(again))).into();
+        }
+        let Some(found) = &self.search.results else {
+            let hint = if self.search.loading {
+                "Searching…"
+            } else {
+                "Find something to play."
+            };
+            return page.push(widget::note(hint, look)).into();
+        };
+        let lists = [
+            ("Artists", &found.artists),
+            ("Albums", &found.albums),
+            ("Playlists", &found.playlists),
+        ];
+        if found.tracks.is_empty() && lists.iter().all(|(_, list)| list.is_empty()) {
+            let nothing = format!("Nothing found for “{}”.", self.search.text.trim());
+            return page.push(widget::note(nothing, look)).into();
+        }
+        if !found.tracks.is_empty() {
+            let tracks = found.tracks.iter().take(6).map(|item| self.single(item));
+            let songs = column![
+                widget::heading("Songs", look),
+                Column::with_children(tracks)
+            ];
+            page = page.push(songs.spacing(gap::S));
+        }
+        for (name, entries) in lists {
+            if !entries.is_empty() {
+                let covers = self.covers(entries.iter(), Some(1));
+                page = page.push(column![widget::heading(name, look), covers].spacing(gap::M));
+            }
+        }
+        page.into()
+    }
+
+    pub(super) fn library<'a>(&'a self, shelf: &'a Shelf) -> View<'a> {
+        let look = self.look;
+        if self.viewer().is_none() {
+            return self.nobody();
+        }
+        let tabs = [
+            ("Liked songs", Shelf::Liked),
+            ("Playlists", Shelf::Playlists),
+            ("Albums", Shelf::Albums),
+            ("Artists", Shelf::TopArtists),
+        ];
+        let tabs = tabs.into_iter().map(|(name, tab)| {
+            let chosen = tab == *shelf;
+            widget::pill(name, chosen, look, Message::Go(Page::Library(tab)))
+        });
+        let list = self.shelf(shelf);
+        let can_play = *shelf == Shelf::Liked && list.is_some_and(|list| !list.tracks.is_empty());
+        let play = can_play.then(|| {
+            let play = Message::PlayAll(Shelf::Liked);
+            widget::primary(Some(Icon::Play), "Play", look, Some(play))
+        });
+        let head = row![
+            widget::title("Library", look),
+            space().width(Length::Fill),
+            play
+        ]
+        .align_y(Alignment::Center);
+        let people = (self.layout() != Layout::Desktop).then(|| self.people());
+        column![
+            head,
+            people,
+            Row::with_children(tabs)
+                .spacing(gap::S)
+                .wrap()
+                .vertical_spacing(gap::S),
+            self.contents(shelf, list)
+        ]
+        .spacing(gap::L)
+        .into()
+    }
+
+    fn contents<'a>(&'a self, shelf: &Shelf, list: Option<&'a List>) -> View<'a> {
+        let look = self.look;
+        let Some(list) = list else {
+            return widget::note("Loading…", look);
+        };
+        if !list.tracks.is_empty() {
+            self.tracks_of(shelf, list)
+        } else if !list.entries.is_empty() {
+            let covers = self.covers(list.entries.iter(), None);
+            column![covers, self.rest_of(shelf, list)].into()
+        } else if list.error.is_some() {
+            self.rest_of(shelf, list)
+        } else if list.loading {
+            widget::note("Loading…", look)
+        } else {
+            widget::note("There is nothing here yet.", look)
+        }
+    }
+
+    /// An album or a playlist with its tracks, or an artist with their albums.
+    pub(super) fn collection<'a>(&'a self, entry: &'a Entry) -> View<'a> {
+        let look = self.look;
+        let kind = entry.uri.kind();
+        let is_artist = kind == MediaKind::Artist;
+        let side = if self.width() < 480.0 { 112.0 } else { 184.0 };
+        let picture = self.covers.get(entry.art_url.as_ref(), art::Size::Card);
+        let picture = picture.map(|picture| picture.handle.clone());
+        let kind = match kind {
+            MediaKind::Artist => "Artist",
+            MediaKind::Playlist => "Playlist",
+            _ => "Album",
+        };
+        let shelf = Shelf::of(&entry.uri);
+        let play = (!is_artist).then(|| {
+            let later = Message::Play(vec![entry.uri.clone()], PlayMode::Last);
+            row![
+                widget::primary(
+                    Some(Icon::Play),
+                    "Play",
+                    look,
+                    Some(Message::PlayAll(shelf.clone()))
+                ),
+                widget::icon_button(
+                    Icon::PlayLast,
+                    "Add to the queue",
+                    look,
+                    look.text,
+                    Some(later)
+                )
+            ]
+            .spacing(gap::S)
+        });
+        let subtitle =
+            (!entry.subtitle.is_empty()).then(|| text(&entry.subtitle).size(15).color(look.muted));
+        let names = column![
+            widget::note(kind, look),
+            text(&entry.title)
+                .size(if side > 150.0 { 32 } else { 22 })
+                .font(widget::BOLD),
+            subtitle,
+            space().height(gap::XS),
+            play
+        ]
+        .spacing(gap::S)
+        .width(Length::Fill);
+        let head = row![widget::cover(picture, side, is_artist, look), names]
+            .spacing(gap::XL)
+            .align_y(Alignment::Center);
+        let back = widget::icon_button(Icon::Back, "Back", look, look.text, Some(Message::Back));
+        let albums = is_artist.then(|| widget::heading("Albums", look));
+        column![
+            back,
+            head,
+            albums,
+            self.contents(&shelf, self.shelf(&shelf))
+        ]
+        .spacing(gap::L)
+        .into()
+    }
+
+    pub(super) fn queue_page(&self) -> View<'_> {
+        let look = self.look;
+        let room = self.leader();
+        let name = room.map(|room| widget::note(format!("In {}", room.name), look));
+        let clear = self.queue().filter(|queue| !queue.items.is_empty());
+        let clear = clear.zip(room).map(|(_, room)| {
+            let clear = Message::Do(room.id.clone(), Action::ClearQueue);
+            widget::secondary(Some(Icon::Delete), "Clear", look, Some(clear))
+        });
+        let head = row![
+            column![widget::title("Queue", look), name].width(Length::Fill),
+            clear
+        ]
+        .align_y(Alignment::Center);
+        column![head, self.queue_rows(self.width())]
+            .spacing(gap::L)
+            .into()
+    }
+
+    /// The queue of the chosen room.
+    pub(in super::super) fn queue(&self) -> Option<&otonari_core::Queue> {
+        let (room, queue) = self.queue.as_ref()?;
+        let queue = queue.as_ref().ok()?;
+        (*room == self.leader()?.id).then_some(queue)
+    }
+
+    fn queue_error(&self) -> Option<&String> {
+        let (room, queue) = self.queue.as_ref()?;
+        let error = queue.as_ref().err()?;
+        (*room == self.leader()?.id).then_some(error)
+    }
+
+    pub(super) fn queue_rows(&self, width: f32) -> View<'_> {
+        let look = self.look;
+        let Some(room) = self.leader() else {
+            return widget::note("No room is chosen.", look);
+        };
+        if !matches!(room.id, OutputId::Sonos(_)) {
+            return widget::note("This device does not show its queue here.", look);
+        }
+        if let Some(error) = self.queue_error() {
+            return self.trouble(error, Some(Message::Go(self.page.clone())));
+        }
+        let Some(queue) = self.queue() else {
+            return widget::note("Loading…", look);
+        };
+        if queue.items.is_empty() {
+            return widget::note("The queue is empty.", look);
+        }
+        let rows = (1..).zip(&queue.items).filter_map(|(index, item)| {
+            let position = NonZeroU32::new(index)?;
+            let version = queue.version;
+            let go = Action::PlayFromQueue { position, version };
+            let remove = Action::RemoveFromQueue { position, version };
+            let track = Track {
+                item,
+                number: usize::try_from(index).ok(),
+                on_press: Some(Message::Do(room.id.clone(), go)),
+                current: queue.current == Some(index),
+            };
+            let remove = Message::Do(room.id.clone(), remove);
+            let extras = vec![(Icon::Remove, "Remove", remove)];
+            Some(self.track_with(track, extras, width))
+        });
+        Column::with_children(rows).into()
+    }
+}

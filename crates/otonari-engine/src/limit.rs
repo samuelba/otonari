@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use otonari_core::{DeviceId, OutputId, ProfileId, Volume};
+use futures::future::join_all;
+use otonari_core::{DeviceId, Output, OutputId, ProfileId, Status, Volume};
 use otonari_sonos::Speaker;
 use otonari_spotify::Spotify;
 use tokio::sync::{Mutex as Gate, OwnedMutexGuard};
@@ -46,6 +47,8 @@ pub struct Group {
     pub leader: DeviceId,
     pub speaker: Speaker,
     rooms: Vec<DeviceId>,
+    /// Held until the music it was checked for plays.
+    _gates: Gates,
 }
 
 /// Whoever holds these is the only one to regroup these rooms or to check their limits.
@@ -122,6 +125,7 @@ impl Shared {
                 .map(|one| one.uuid)
                 .collect(),
             leader,
+            _gates: Gates::new(),
         })
     }
 
@@ -188,15 +192,54 @@ impl Shared {
     }
 
     /// To be called before anything can be heard from the group of `room`. With `queued`, also
-    /// before it changes to its queue.
+    /// before it changes to its queue. Nobody else changes the volumes or the group until the result
+    /// is dropped.
     pub async fn ready_group(&self, room: &DeviceId, queued: bool) -> Result<Group, EngineError> {
         if self.lowest_limit().is_none() {
             return self.group_of(room).await;
         }
-        let ([group], _gates) = self.enter([room]).await?;
+        let ([group], gates) = self.enter([room]).await?;
         let accounts = self.accounts_in(&group, queued).await?;
         self.turn_down(&group.rooms, &accounts).await?;
-        Ok(group)
+        Ok(Group {
+            _gates: gates,
+            ..group
+        })
+    }
+
+    /// Turns down whatever is louder than allowed, after a limit has changed.
+    pub async fn apply_limits(&self) -> Result<(), EngineError> {
+        if self.lowest_limit().is_none() {
+            return Ok(());
+        }
+        let outputs: Vec<_> = self.state().outputs().values().cloned().collect();
+        let leaders = outputs.iter().filter(|output| output.follows.is_none());
+        let done = join_all(leaders.map(|output| self.apply_limit(output))).await;
+        done.into_iter().collect()
+    }
+
+    async fn apply_limit(&self, output: &Output) -> Result<(), EngineError> {
+        match &output.id {
+            OutputId::Sonos(room) => self.ready_group(room, false).await.map(drop),
+            OutputId::Connect(device) => {
+                // Without an account there is nobody to turn it down for.
+                let Ok(profile) = self.connect_user(output, device) else {
+                    return Ok(());
+                };
+                let spotify = self.spotify(&profile)?;
+                let _gate = self.enter_device(device).await;
+                let is_quiet = match self.device_limit(device, &profile) {
+                    Some(limit) => self.turn_down_device(&spotify, device, limit).await,
+                    None => true,
+                };
+                if is_quiet || output.playback.status != Status::Playing {
+                    Ok(())
+                } else {
+                    Err(EngineError::TooLoud(output.name.clone()))
+                }
+            }
+            OutputId::Local => Ok(()),
+        }
     }
 
     /// To be called before music from `account` is added to the queue of `room`, or replaces it.
@@ -328,7 +371,10 @@ impl Shared {
             return Ok(());
         }
         if let Err(error) = spotify.pause(device).await {
-            tracing::warn!(%error, "cannot pause a device that is too loud");
+            tracing::warn!(
+                error = &error as &dyn std::error::Error,
+                "cannot pause a device that is too loud"
+            );
         }
         Err(EngineError::TooLoud(name.to_owned()))
     }

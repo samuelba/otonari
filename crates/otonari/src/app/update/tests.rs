@@ -1,0 +1,355 @@
+use otonari_core::{Output, SearchResults, Volume};
+use otonari_design::Scheme;
+
+use super::super::prefs::Prefs;
+use super::super::preview::{demo, uri};
+use super::*;
+
+fn app() -> App {
+    demo(Scheme::Dark, iced::Size::new(1280.0, 820.0))
+}
+
+fn room(id: &str) -> OutputId {
+    format!("sonos:{id}").parse().unwrap()
+}
+
+fn press(app: &mut App, key: Key, modifiers: keyboard::Modifiers) {
+    let _ = app.update(Message::Key(keyboard::Event::KeyPressed {
+        key: key.clone(),
+        modified_key: key,
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        modifiers,
+        text: None,
+        repeat: false,
+    }));
+}
+
+#[test]
+fn the_player_shows_what_plays_until_a_room_is_chosen() {
+    let mut app = app();
+    assert_eq!(app.output().unwrap().id, room("RINCON_1"));
+    assert_eq!(app.target(), None);
+    let _ = app.update(Message::Choose(room("RINCON_2")));
+    assert_eq!(app.output().unwrap().id, room("RINCON_2"));
+    assert_eq!(app.leader().unwrap().id, room("RINCON_1"));
+    let gone = Event::OutputGone {
+        output: room("RINCON_2"),
+    };
+    let _ = app.update(Message::Told(gone));
+    assert_eq!(app.output().unwrap().id, room("RINCON_1"));
+}
+
+#[test]
+fn no_song_plays_in_a_room_nobody_chose() {
+    let mut app = app();
+    let song = vec![uri("track", 2)];
+    let _ = app.update(Message::Play(song, PlayMode::Now));
+    assert_eq!(app.toast.take().unwrap().text, "Choose a room first");
+    let _ = app.update(Message::PlayFrom(Shelf::Liked, 0));
+    assert!(app.toast.take().is_some());
+    let output = room("RINCON_1");
+    let _ = app.update(Message::Told(Event::OutputGone { output }));
+    assert_eq!(app.output(), None);
+    let _ = app.update(Message::PlayPause);
+    assert!(app.toast.is_some());
+    app.size.width = 400.0;
+    let _ = app.update(Message::PlayPause);
+    assert_eq!(app.page, Page::Rooms);
+}
+
+fn now(app: &mut App, id: &str, status: Status) {
+    let output = room(id);
+    let playback = Playback {
+        status,
+        ..app.state.outputs()[&output].playback.clone()
+    };
+    let _ = app.update(Message::Told(Event::PlaybackChanged { output, playback }));
+}
+
+#[test]
+fn a_paused_room_stays_in_the_player_but_gets_no_new_music() {
+    let mut app = app();
+    let _ = app.update(Message::Desktop(Control::PlayPause));
+    now(&mut app, "RINCON_1", Status::Paused);
+    now(&mut app, "RINCON_3", Status::Playing);
+    assert_eq!(app.output().unwrap().id, room("RINCON_1"));
+    assert_eq!(app.target(), None);
+    assert_eq!(app.prefs.output, None);
+    let _ = app.update(Message::Play(vec![uri("track", 2)], PlayMode::Now));
+    assert_eq!(app.toast.take().unwrap().text, "Choose a room first");
+}
+
+#[test]
+fn the_player_follows_the_music_when_nobody_used_it() {
+    let mut app = app();
+    now(&mut app, "RINCON_3", Status::Playing);
+    assert_eq!(app.output().unwrap().id, room("RINCON_1"), "it still plays");
+    now(&mut app, "RINCON_1", Status::Stopped);
+    assert_eq!(app.output().unwrap().id, room("RINCON_3"));
+}
+
+#[test]
+fn a_chosen_room_that_is_gone_is_not_replaced() {
+    let mut app = app();
+    let _ = app.update(Message::Choose(room("RINCON_4")));
+    for id in [
+        "sonos:RINCON_1",
+        "sonos:RINCON_2",
+        "sonos:RINCON_4",
+        "connect:phone",
+    ] {
+        let output = id.parse().unwrap();
+        let _ = app.update(Message::Told(Event::OutputGone { output }));
+    }
+    assert_eq!(app.state.outputs().len(), 1);
+    assert_eq!(app.target(), None);
+}
+
+#[test]
+fn a_long_list_plays_where_it_was_started() {
+    let mut app = app();
+    let _ = app.update(Message::PlayAll(Shelf::Liked));
+    assert_eq!(app.toast.take().unwrap().text, "Choose a room first");
+    let _ = app.update(Message::Choose(room("RINCON_4")));
+    let place = app.place().unwrap();
+    let _ = app.update(Message::PlayAll(Shelf::Liked));
+    let first = app.wish;
+    let _ = app.update(Message::Choose(room("RINCON_3")));
+    assert_ne!(app.place().unwrap(), place);
+    let _ = app.update(Message::Play(vec![uri("track", 2)], PlayMode::Now));
+    let late = Err("this one was given up".into());
+    let _ = app.update(Message::Gathered(first, place, late));
+    assert!(app.toast.is_none());
+}
+
+#[test]
+fn a_room_that_belongs_to_somebody_plays_from_their_account() {
+    let mut app = app();
+    assert_eq!(app.place(), None);
+    let who = |app: &App| app.place().unwrap().profile.map(|who| who.to_string());
+    let _ = app.update(Message::Choose(room("RINCON_4")));
+    assert_eq!(who(&app).as_deref(), Some("alex"));
+    let _ = app.update(Message::View("kids".parse().unwrap()));
+    assert_eq!(who(&app).as_deref(), Some("kids"));
+    let _ = app.update(Message::Choose(room("RINCON_3")));
+    assert_eq!(who(&app), None);
+}
+
+#[test]
+fn a_drag_stays_with_its_room() {
+    let mut app = app();
+    let (living, nursery) = (room("RINCON_1"), room("RINCON_3"));
+    let _ = app.update(Message::VolumeMoved(living.clone(), 40.0));
+    now(&mut app, "RINCON_1", Status::Paused);
+    now(&mut app, "RINCON_3", Status::Playing);
+    assert_eq!(app.output().unwrap().id, living);
+    let _ = app.update(Message::VolumeMoved(nursery.clone(), 70.0));
+    assert!(!app.turning.contains_key(&nursery));
+    let _ = app.update(Message::Released);
+    assert!(!app.turning[&living].held);
+    let _ = app.update(Message::VolumeMoved(nursery.clone(), 15.0));
+    assert!(app.turning.contains_key(&nursery));
+}
+
+#[test]
+fn a_jump_belongs_to_its_track() {
+    let mut app = app();
+    let _ = app.update(Message::Seeking(90_000.0));
+    let next = Playback {
+        item: app.state.outputs()[&room("RINCON_3")].playback.item.clone(),
+        position_ms: 0,
+        ..app.leader().unwrap().playback.clone()
+    };
+    let output = room("RINCON_1");
+    let _ = app.update(Message::Told(Event::PlaybackChanged {
+        output,
+        playback: next,
+    }));
+    assert_eq!(app.sought(), None);
+    let _ = app.update(Message::Released);
+    assert_eq!(app.leader().unwrap().playback.position_ms, 0);
+    assert!(app.seeking.is_none());
+}
+
+#[test]
+fn another_login_shows_another_library() {
+    let mut app = app();
+    assert!(app.shelf(&Shelf::Liked).is_some());
+    let mut profiles: Vec<_> = app.state.profiles().values().cloned().collect();
+    for profile in &mut profiles {
+        profile.login_until = profile.login_until.map(|until| until + 60);
+    }
+    let _ = app.update(Message::Told(Event::ProfilesChanged { profiles }));
+    assert!(app.shelf(&Shelf::Liked).is_none());
+    let home = app.shelf(&Shelf::Recent);
+    assert!(home.is_some_and(|list| list.loading), "loaded again");
+}
+
+#[test]
+fn a_queue_that_does_not_load_says_so() {
+    let mut app = app();
+    let id = room("RINCON_1");
+    let failed = Err("No answer".to_owned());
+    let _ = app.update(Message::QueueLoaded(id.clone(), failed.clone()));
+    assert!(app.queue().is_some(), "the old one is better than nothing");
+    assert!(app.toast.take().is_some());
+    app.queue = None;
+    let _ = app.update(Message::QueueLoaded(id.clone(), failed.clone()));
+    assert_eq!(app.queue, Some((id, failed)));
+}
+
+#[tokio::test]
+async fn looking_only_remembers_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let settings = r#"{"sonos": {"speakers": ["127.0.0.1:9"]}}"#;
+    std::fs::write(folder.path().join("settings.json"), settings).unwrap();
+    let store = otonari_engine::Store::open(folder.path()).unwrap();
+    let engine = otonari_engine::Engine::start(otonari_engine::Config::new(store)).unwrap();
+    let path = folder.path().join("window.json");
+    for (link, is_kept) in [
+        (Link::only_looking(engine.clone()), false),
+        (Link::new(engine), true),
+    ] {
+        let mut app = App::new(link, Prefs::default(), Some(path.clone()));
+        let _ = app.update(Message::Choose(room("RINCON_1")));
+        assert_eq!(path.exists(), is_kept);
+    }
+}
+
+#[test]
+fn back_returns_to_where_one_came_from() {
+    let mut app = app();
+    let _ = app.update(Message::Go(Page::Rooms));
+    let _ = app.update(Message::Go(Page::Queue));
+    let _ = app.update(Message::Go(Page::Queue));
+    press(
+        &mut app,
+        Key::Named(Named::Escape),
+        keyboard::Modifiers::default(),
+    );
+    assert_eq!(app.page, Page::Rooms);
+    let _ = app.update(Message::Back);
+    let _ = app.update(Message::Back);
+    assert_eq!(app.page, Page::Home);
+    press(
+        &mut app,
+        Key::Character("k".into()),
+        keyboard::Modifiers::CTRL,
+    );
+    assert_eq!(app.page, Page::Search);
+}
+
+#[test]
+fn only_the_last_search_counts() {
+    let mut app = app();
+    let _ = app.update(Message::Search("even".into()));
+    let first = app.search.generation;
+    let _ = app.update(Message::SearchNow(first));
+    let _ = app.update(Message::Search("evening".into()));
+    let late = Ok(Answer::Found(SearchResults::default()));
+    let _ = app.update(Message::Found(first + 1, late.clone()));
+    assert!(app.search.results.is_none() && app.search.loading);
+    let _ = app.update(Message::Found(app.search.generation, late));
+    assert!(app.search.results.is_some() && !app.search.loading);
+    let _ = app.update(Message::Search(" ".into()));
+    assert!(app.search.results.is_none() && !app.search.loading);
+}
+
+#[test]
+fn a_moving_slider_is_not_pulled_back() {
+    let mut app = app();
+    let id = room("RINCON_1");
+    let shown = |app: &App| app.volume(app.state.outputs().get(&id).unwrap());
+    let sent = |app: &App| app.turning.get(&id).and_then(|turning| turning.sent);
+    let report = |volume| {
+        Message::Told(Event::VolumeChanged {
+            output: id.clone(),
+            volume: Volume::new(volume),
+            muted: false,
+        })
+    };
+    let _ = app.update(Message::VolumeMoved(id.clone(), 40.0));
+    let _ = app.update(Message::VolumeMoved(id.clone(), 50.0));
+    assert_eq!(sent(&app), Some(Volume::new(40)), "one at a time");
+    let _ = app.update(report(40));
+    assert!((shown(&app) - 50.0).abs() < 0.1);
+    let _ = app.update(Message::VolumeSent(id.clone(), Ok(())));
+    assert_eq!(sent(&app), Some(Volume::new(50)), "then the latest");
+    let _ = app.update(Message::Released);
+    let _ = app.update(Message::VolumeSent(id.clone(), Ok(())));
+    assert!((shown(&app) - 50.0).abs() < 0.1);
+    // A limit of 45 kept it lower.
+    let _ = app.update(report(45));
+    assert!((shown(&app) - 45.0).abs() < 0.1);
+}
+
+#[test]
+fn a_volume_that_did_not_arrive_goes_back() {
+    let mut app = app();
+    let id = room("RINCON_1");
+    let _ = app.update(Message::VolumeMoved(id.clone(), 70.0));
+    let _ = app.update(Message::VolumeSent(id, Err("No answer".into())));
+    assert!(app.turning.is_empty());
+    assert_eq!(app.toast.as_ref().unwrap().text, "No answer");
+}
+
+#[test]
+fn seeking_shows_the_new_position_at_once() {
+    let mut app = app();
+    let _ = app.update(Message::Seeking(90_000.0));
+    let _ = app.update(Message::Released);
+    let position = app.leader().unwrap().playback.position_at(now_ms());
+    assert!((90_000..91_000).contains(&position), "{position}");
+    let _ = app.update(Message::Desktop(Control::SeekBy(-200_000)));
+    assert!(app.leader().unwrap().playback.position_at(now_ms()) < 1000);
+}
+
+#[test]
+fn the_heart_belongs_to_the_track_and_the_viewer() {
+    let mut app = app();
+    assert!(app.heart.is_some());
+    let _ = app.update(Message::View("kids".parse().unwrap()));
+    assert!(app.heart.is_none());
+    let answer = Ok(Answer::Saved(vec![false]));
+    let kids: ProfileId = "kids".parse().unwrap();
+    let alex: ProfileId = "alex".parse().unwrap();
+    let _ = app.update(Message::Hearts(alex, uri("track", 1), answer.clone()));
+    assert!(app.heart.is_none(), "somebody else's");
+    let _ = app.update(Message::Hearts(kids, uri("track", 1), answer));
+    assert!(app.heart.is_some());
+    let _ = app.update(Message::Heart(uri("track", 1), true));
+    assert!(app.heart.as_ref().is_some_and(|(_, _, saved)| *saved));
+    let _ = app.update(Message::Hearted(Err("Offline".into())));
+    assert!(app.heart.is_none(), "asked again");
+}
+
+#[test]
+fn the_desktop_sees_the_chosen_room() {
+    let mut app = app();
+    let shown = app.shown.subscribe();
+    assert!((shown.borrow().volume - 0.32).abs() < 0.001);
+    let _ = app.update(Message::Choose(room("RINCON_3")));
+    assert!((shown.borrow().volume - 0.12).abs() < 0.001);
+    assert_eq!(shown.borrow().playback.status, Status::Paused);
+}
+
+#[test]
+fn a_new_room_appears() {
+    let mut app = app();
+    let output = Output::new(room("RINCON_9"), "Attic");
+    let _ = app.update(Message::Told(Event::OutputChanged { output }));
+    assert_eq!(app.state.outputs().len(), 6);
+}
+
+#[tokio::test]
+async fn what_is_known_plays_even_when_the_rest_is_missing() {
+    let sam: ProfileId = "sam".parse().unwrap();
+    let known = vec![uri("track", 1)];
+    let ask = |known, next| gather(Link::nowhere(), sam.clone(), Shelf::Liked, known, next);
+    assert_eq!(ask(known.clone(), Some(1)).await, Ok(known.clone()));
+    assert_eq!(ask(known.clone(), None).await, Ok(known));
+    assert!(ask(Vec::new(), Some(0)).await.is_err());
+}

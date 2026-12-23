@@ -1,0 +1,342 @@
+//! The controls everything is built from.
+
+use std::time::Duration;
+
+use iced::font::Weight;
+use iced::widget::text::{IntoFragment, Wrapping};
+use iced::widget::{
+    Column, Row, button, column, container, image, row, scrollable, slider, space, svg, text,
+    tooltip,
+};
+use iced::{Alignment, Color, ContentFit, Element, Font, Length};
+use otonari_design::{radius, space as gap};
+
+use super::icon::Icon;
+use super::style::Look;
+
+pub const CONTROL: f32 = 36.0;
+const GLYPH: f32 = 18.0;
+
+pub const SEMIBOLD: Font = Font {
+    weight: Weight::Semibold,
+    ..Font::DEFAULT
+};
+pub const BOLD: Font = Font {
+    weight: Weight::Bold,
+    ..Font::DEFAULT
+};
+
+pub fn glyph<'a, M: 'a>(icon: Icon, size: f32, color: Color) -> Element<'a, M> {
+    svg(icon.handle())
+        .width(size)
+        .height(size)
+        .style(move |_, _| svg::Style { color: Some(color) })
+        .into()
+}
+
+/// One line of text. What does not fit is cut off.
+pub fn line<'a, M: 'a>(words: impl IntoFragment<'a>, size: f32, color: Color) -> Element<'a, M> {
+    styled_line(words, size, color, Font::DEFAULT)
+}
+
+pub fn styled_line<'a, M: 'a>(
+    words: impl IntoFragment<'a>,
+    size: f32,
+    color: Color,
+    font: Font,
+) -> Element<'a, M> {
+    container(
+        text(words)
+            .size(size)
+            .color(color)
+            .font(font)
+            .wrapping(Wrapping::None),
+    )
+    .clip(true)
+    .into()
+}
+
+/// `words` with an ellipsis when they are longer than `width` can show at `size`.
+pub fn shorten(words: &str, width: f32, size: f32) -> String {
+    let wide = |letter: char| {
+        if ('\u{2E80}'..='\u{FFEF}').contains(&letter) {
+            1.0
+        } else if "iljtfr.,'’!| ".contains(letter) {
+            0.32
+        } else if letter.is_uppercase() || "mwMW@".contains(letter) {
+            0.72
+        } else {
+            0.56
+        }
+    };
+    // The widths are averages, so some room is kept.
+    let mut left = width * 0.93 / size;
+    for (index, letter) in words.char_indices() {
+        left -= wide(letter);
+        if left < 0.0 {
+            return format!("{}…", words[..index].trim_end());
+        }
+    }
+    words.to_owned()
+}
+
+pub fn title<'a, M: 'a>(words: impl IntoFragment<'a>, look: Look) -> Element<'a, M> {
+    text(words).size(28).font(BOLD).color(look.text).into()
+}
+
+pub fn heading<'a, M: 'a>(words: impl IntoFragment<'a>, look: Look) -> Element<'a, M> {
+    text(words).size(18).font(SEMIBOLD).color(look.text).into()
+}
+
+pub fn note<'a, M: 'a>(words: impl IntoFragment<'a>, look: Look) -> Element<'a, M> {
+    text(words).size(13).color(look.muted).into()
+}
+
+pub fn hint<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    label: impl IntoFragment<'a>,
+    look: Look,
+) -> Element<'a, M> {
+    let label = container(text(label).size(12))
+        .padding([gap::XS, gap::S])
+        .style(move |_| look.floating());
+    tooltip(content, label, tooltip::Position::Top)
+        .gap(gap::S)
+        .delay(Duration::from_millis(400))
+        .into()
+}
+
+pub fn icon_button<'a, M: Clone + 'a>(
+    icon: Icon,
+    label: impl IntoFragment<'a>,
+    look: Look,
+    color: Color,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    let color = if on_press.is_some() {
+        color
+    } else {
+        look.muted.scale_alpha(0.4)
+    };
+    let control = button(container(glyph(icon, GLYPH, color)).center(Length::Fill))
+        .width(CONTROL)
+        .height(CONTROL)
+        .padding(0)
+        .on_press_maybe(on_press)
+        .style(move |_, status| look.ghost(status, false, radius::PILL));
+    hint(control, label, look)
+}
+
+/// The round button that starts and stops the music. Lamplight, because it is about playing.
+pub fn play_button<'a, M: Clone + 'a>(
+    playing: bool,
+    side: f32,
+    look: Look,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    let icon = if playing {
+        Icon::PauseFilled
+    } else {
+        Icon::PlayFilled
+    };
+    let glyph = glyph(icon, side * 0.45, look.on_lamp);
+    let control = button(container(glyph).center(Length::Fill))
+        .width(side)
+        .height(side)
+        .padding(0)
+        .on_press_maybe(on_press)
+        .style(move |_, status| Look::filled(status, look.lamp, look.on_lamp));
+    hint(control, if playing { "Pause" } else { "Play" }, look)
+}
+
+fn labelled<'a, M: 'a>(
+    icon: Option<Icon>,
+    label: impl IntoFragment<'a>,
+    ink: Color,
+) -> Element<'a, M> {
+    let label = text(label).size(14).font(SEMIBOLD).wrapping(Wrapping::None);
+    row![icon.map(|icon| glyph(icon, 16.0, ink)), label]
+        .spacing(gap::S)
+        .align_y(Alignment::Center)
+        .height(Length::Fill)
+        .into()
+}
+
+pub fn primary<'a, M: Clone + 'a>(
+    icon: Option<Icon>,
+    label: impl IntoFragment<'a>,
+    look: Look,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    button(labelled(icon, label, look.on_accent))
+        .height(CONTROL)
+        .padding([0.0, gap::L])
+        .on_press_maybe(on_press)
+        .style(move |_, status| Look::filled(status, look.accent, look.on_accent))
+        .into()
+}
+
+pub fn secondary<'a, M: Clone + 'a>(
+    icon: Option<Icon>,
+    label: impl IntoFragment<'a>,
+    look: Look,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    button(labelled(icon, label, look.text))
+        .height(CONTROL)
+        .padding([0.0, gap::L])
+        .on_press_maybe(on_press)
+        .style(move |_, status| look.outlined(status, false))
+        .into()
+}
+
+/// One of several choices.
+pub fn pill<'a, M: Clone + 'a>(
+    label: impl IntoFragment<'a>,
+    chosen: bool,
+    look: Look,
+    on_press: M,
+) -> Element<'a, M> {
+    button(text(label).size(13).wrapping(Wrapping::None))
+        .padding([6.0, gap::M])
+        .on_press(on_press)
+        .style(move |_, status| look.outlined(status, chosen))
+        .into()
+}
+
+/// The mark of a room: a window with four panes, bright while it plays.
+pub fn window_mark<'a, M: 'a>(lit: bool, look: Look) -> Element<'a, M> {
+    let pane = move || {
+        container(space().width(6).height(6)).style(move |_| {
+            let color = if lit { look.lamp_text } else { look.surface[2] };
+            let mut style = look.plain(color);
+            style.border.radius = 1.5.into();
+            style
+        })
+    };
+    let half = move || row![pane(), pane()].spacing(2);
+    column![half(), half()].spacing(2).into()
+}
+
+pub fn level<'a, M: Clone + 'a>(
+    value: f32,
+    look: Look,
+    color: Color,
+    on_change: impl Fn(f32) -> M + 'a,
+    on_release: M,
+) -> Element<'a, M> {
+    slider(0.0..=100.0, value, on_change)
+        .step(1.0_f32)
+        .on_release(on_release)
+        .width(Length::Fill)
+        .style(move |_, status| look.slider(status, color))
+        .into()
+}
+
+/// A cover, or a placeholder of the same size.
+pub fn cover<'a, M: 'a>(
+    picture: Option<image::Handle>,
+    side: f32,
+    round: bool,
+    look: Look,
+) -> Element<'a, M> {
+    let radius = if round {
+        side / 2.0
+    } else {
+        (side / 12.0).clamp(4.0, radius::CARD)
+    };
+    match picture {
+        Some(picture) => image(picture)
+            .width(side)
+            .height(side)
+            .content_fit(ContentFit::Cover)
+            .border_radius(radius)
+            .into(),
+        None => container(glyph(Icon::Music, side * 0.36, look.muted.scale_alpha(0.6)))
+            .center(side)
+            .style(move |_| {
+                let mut style = look.plain(look.surface[1]);
+                style.border.radius = radius.into();
+                style
+            })
+            .into(),
+    }
+}
+
+pub fn thin() -> scrollable::Direction {
+    let bar = scrollable::Scrollbar::new();
+    scrollable::Direction::Vertical(bar.width(5).scroller_width(5).margin(3))
+}
+
+pub fn scroll<'a, M: 'a>(content: impl Into<Element<'a, M>>, look: Look) -> Element<'a, M> {
+    scrollable(content)
+        .direction(thin())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |theme, status| look.scroll(theme, status))
+        .into()
+}
+
+/// Lays `items` out in as many columns of at least `min` as fit into `width`.
+pub fn tiles<'a, M: 'a>(
+    items: impl IntoIterator<Item = Element<'a, M>>,
+    width: f32,
+    min: f32,
+) -> Element<'a, M> {
+    let columns = columns(width, min);
+    let mut rows = Column::new().spacing(gap::L);
+    let mut items = items.into_iter().peekable();
+    while items.peek().is_some() {
+        let mut line = Row::new().spacing(gap::L);
+        for _ in 0..columns {
+            line = line.push(match items.next() {
+                Some(item) => container(item).width(Length::FillPortion(1)),
+                None => container(space()).width(Length::FillPortion(1)),
+            });
+        }
+        rows = rows.push(line);
+    }
+    rows.into()
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a small positive number
+pub fn columns(width: f32, min: f32) -> usize {
+    (((width + gap::L) / (min + gap::L)).floor() as usize).max(1)
+}
+
+pub fn time(ms: u64) -> String {
+    let seconds = ms / 1000;
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_short() {
+        assert_eq!(time(0), "0:00");
+        assert_eq!(time(171_900), "2:51");
+        assert_eq!(time(3_725_000), "1:02:05");
+    }
+
+    #[test]
+    fn long_names_end_with_an_ellipsis() {
+        assert_eq!(shorten("Short", 160.0, 14.0), "Short");
+        let long = shorten("A very long title that never ends at all", 160.0, 14.0);
+        assert!(long.ends_with('…') && long.len() < 30, "{long}");
+        let title = "夜空の下で静かに眠る子どもたちの歌";
+        assert!(shorten(title, 160.0, 14.0).chars().count() <= 12);
+    }
+
+    #[test]
+    fn there_is_always_a_column() {
+        assert_eq!(columns(100.0, 160.0), 1);
+        assert_eq!(columns(700.0, 160.0), 4);
+    }
+}

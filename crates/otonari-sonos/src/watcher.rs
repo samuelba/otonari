@@ -137,7 +137,7 @@ impl Watcher {
                         continue;
                     }
                     Err(error) => {
-                        tracing::debug!(%error, address = %self.speaker.address(), "subscribing again");
+                        tracing::debug!(error = &error as &dyn std::error::Error, address = %self.speaker.address(), "subscribing again");
                         self.subscriber.cancel(subscription).await;
                     }
                 }
@@ -151,7 +151,7 @@ impl Watcher {
             {
                 Ok(subscription) => source.subscription = Some(subscription),
                 Err(error) => {
-                    tracing::debug!(%error, address = %self.speaker.address(), "no events");
+                    tracing::debug!(error = &error as &dyn std::error::Error, address = %self.speaker.address(), "no events");
                 }
             }
         }
@@ -180,7 +180,11 @@ impl Watcher {
                         }
                     }
                     Err(error) => {
-                        tracing::debug!(%error, room = room.as_str(), "a room does not answer");
+                        tracing::debug!(
+                            error = &error as &dyn std::error::Error,
+                            room = room.as_str(),
+                            "a room does not answer"
+                        );
                     }
                 }
                 Ok(())
@@ -191,8 +195,13 @@ impl Watcher {
     async fn hear(&mut self, event: Notification, reports: &Reports) -> Result<(), Unwanted> {
         let news = match self.read(&event).await {
             Ok(news) => news,
+            // Some events are about other things, like alarms and updates.
+            Err(ParseError::Missing(part)) => {
+                tracing::debug!(part, address = %self.speaker.address(), "nothing new in an event");
+                return Ok(());
+            }
             Err(error) => {
-                tracing::warn!(%error, address = %self.speaker.address(), "ignored an event");
+                tracing::warn!(error = &error as &dyn std::error::Error, address = %self.speaker.address(), "ignored an event");
                 return Ok(());
             }
         };
@@ -214,7 +223,11 @@ impl Watcher {
         let change = transport::parse_event(&event.body)?;
         // Events leave the position out.
         let position_ms = self.speaker.position().await.unwrap_or_else(|error| {
-            tracing::debug!(%error, room = room.as_str(), "no position");
+            tracing::debug!(
+                error = &error as &dyn std::error::Error,
+                room = room.as_str(),
+                "no position"
+            );
             None
         });
         Ok(News::Room(Update::Transport {

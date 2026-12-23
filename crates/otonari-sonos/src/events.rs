@@ -94,7 +94,10 @@ impl Listener {
             .with_state(routes.clone());
         let server = tokio::spawn(async move {
             if let Err(error) = axum::serve(listener, app).await {
-                tracing::error!(%error, "the Sonos event listener stopped");
+                tracing::error!(
+                    error = &error as &dyn std::error::Error,
+                    "the Sonos event listener stopped"
+                );
             }
         });
         Ok(Self {
@@ -169,7 +172,10 @@ impl Subscriber {
         self.routes().remove(&subscription.secret);
         let id = [("SID", subscription.id.as_str())];
         if let Err(error) = self.request("UNSUBSCRIBE", &subscription.url, &id).await {
-            tracing::debug!(%error, "could not end a Sonos subscription");
+            tracing::debug!(
+                error = &error as &dyn std::error::Error,
+                "could not end a Sonos subscription"
+            );
         }
     }
 

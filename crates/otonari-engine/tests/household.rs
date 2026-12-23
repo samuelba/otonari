@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
+use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -423,8 +424,13 @@ impl Home {
         let kids = profile("kids");
         engine
             .set_room_owner(&output(BEDROOM), Some(&kids))
+            .await
             .unwrap();
-        engine.set_volume_cap(&kids, Some(Volume::new(25))).unwrap();
+        engine
+            .set_volume_cap(&kids, Some(Volume::new(25)))
+            .await
+            .unwrap();
+        home.turn("RINCON_BEDROOM", 60);
         home.world.lock().unwrap().log.clear();
         home
     }
@@ -679,6 +685,7 @@ async fn a_group_follows_its_leader() {
 #[tokio::test]
 async fn a_phone_plays_only_from_its_own_account() {
     let home = Home::set_up().await;
+    home.turn("RINCON_BEDROOM", 25);
     let (_, _events) = home.engine.subscribe();
     home.until(|state| state.outputs().contains_key(&output(PHONE)))
         .await;
@@ -704,6 +711,7 @@ async fn a_phone_plays_only_from_its_own_account() {
     assert_eq!(home.log().len(), 2, "one request per track");
     home.engine
         .set_volume_cap(&profile("sam"), Some(Volume::new(30)))
+        .await
         .unwrap();
     home.play(PHONE, &uri("album", 'l'), None).await.unwrap();
     assert_eq!(
@@ -839,17 +847,24 @@ async fn a_limit_holds_for_commands_that_follow_at_once() {
 #[tokio::test]
 async fn a_shared_phone_belongs_to_its_owner() {
     let home = Home::set_up().await;
+    home.turn("RINCON_BEDROOM", 25);
     let engine = &home.engine;
     home.phone(true).await;
     let playlist = uri("playlist", 'p');
     let error = home.play(PHONE, &playlist, None).await.unwrap_err();
     assert!(matches!(error, EngineError::NoProfile));
     let (sam, kids) = (profile("sam"), profile("kids"));
-    engine.set_room_owner(&output(PHONE), Some(&sam)).unwrap();
+    engine
+        .set_room_owner(&output(PHONE), Some(&sam))
+        .await
+        .unwrap();
     home.play(PHONE, &playlist, None).await.unwrap();
     assert_eq!(home.log(), ["sam: /me/player/play?device_id=phone"]);
 
-    engine.set_room_owner(&output(PHONE), Some(&kids)).unwrap();
+    engine
+        .set_room_owner(&output(PHONE), Some(&kids))
+        .await
+        .unwrap();
     home.phone(false).await;
     home.phone(true).await;
     let phone = engine.state().outputs()[&output(PHONE)].clone();
@@ -1247,4 +1262,61 @@ async fn a_limit_is_checked_and_applied_in_one_go() {
     let (louder, play) = tokio::join!(louder, play);
     louder.and(play).unwrap();
     assert_eq!(home.world.lock().unwrap().rooms["RINCON_OFFICE"].volume, 25);
+}
+
+#[tokio::test]
+async fn a_new_limit_holds_at_once() {
+    let home = Home::set_up().await;
+    let kids = profile("kids");
+    let engine = &home.engine;
+    let quiet = |cap| engine.set_volume_cap(&kids, Some(Volume::new(cap)));
+    quiet(20).await.unwrap();
+    assert_eq!(home.log(), ["RINCON_BEDROOM volume 20"]);
+    quiet(90).await.unwrap();
+    assert!(home.log().is_empty(), "nothing gets louder on its own");
+    quiet(15).await.unwrap();
+    let office = output(OFFICE);
+    engine.set_room_owner(&office, Some(&kids)).await.unwrap();
+    assert_eq!(
+        home.log(),
+        ["RINCON_BEDROOM volume 15", "RINCON_OFFICE volume 15"]
+    );
+}
+
+#[tokio::test]
+async fn a_new_limit_reaches_a_phone() {
+    let home = Home::set_up().await;
+    home.phone(true).await;
+    home.play(PHONE, &uri("track", 'a'), Some("sam"))
+        .await
+        .unwrap();
+    home.log();
+    let limit = Some(Volume::new(35));
+    let sam = profile("sam");
+    home.engine.set_volume_cap(&sam, limit).await.unwrap();
+    assert_eq!(home.world.lock().unwrap().phone_volume, 35);
+}
+
+#[tokio::test]
+async fn nobody_turns_it_up_while_a_queue_starts() {
+    let home = Home::set_up().await;
+    home.queue(OFFICE, "kids", PlayMode::Last).await.unwrap();
+    let version = {
+        let mut world = home.world.lock().unwrap();
+        let room = world.rooms.get_mut("RINCON_OFFICE").unwrap();
+        "x-rincon-mp3radio://station".clone_into(&mut room.source);
+        room.slow = Some(("SetAVTransportURI", Duration::from_millis(150)));
+        u32::try_from(room.version).unwrap()
+    };
+    let position = NonZeroU32::MIN;
+    let start = home.execute(OFFICE, Action::PlayFromQueue { position, version });
+    let louder = async {
+        tokio::time::sleep(Duration::from_millis(75)).await;
+        let volume = Volume::MAX;
+        home.execute(OFFICE, Action::SetVolume { volume }).await
+    };
+    let (start, louder) = tokio::join!(start, louder);
+    start.and(louder).unwrap();
+    let volume = home.world.lock().unwrap().rooms["RINCON_OFFICE"].volume;
+    assert_eq!(volume, 25, "{:?}", home.log());
 }

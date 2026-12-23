@@ -132,9 +132,11 @@ impl Shared {
             Action::Seek { position_ms } => group.seek(*position_ms).await?,
             Action::SetVolume { volume } => self.set_room_volume(room, *volume).await?,
             Action::SetMuted { muted } => {
-                if !muted {
-                    self.ready_group(room, false).await?;
-                }
+                let _group = if *muted {
+                    None
+                } else {
+                    Some(self.ready_group(room, false).await?)
+                };
                 speaker.set_muted(*muted).await?;
             }
             Action::SetShuffle { shuffle } => {
@@ -159,7 +161,7 @@ impl Shared {
             Action::PlayFromQueue { position, version } => {
                 let group = self.ready_group(room, true).await?;
                 let (leader, position) = (&group.leader, position.get());
-                let speaker = group.speaker;
+                let speaker = &group.speaker;
                 speaker.play_from_queue(leader, position, *version).await?;
             }
             Action::RemoveFromQueue { position, version } => {
@@ -290,7 +292,11 @@ impl Shared {
 
     /// The account to control what plays on `device` with: who plays there, its owner, or the only
     /// one that is logged in there.
-    fn connect_user(&self, output: &Output, device: &DeviceId) -> Result<ProfileId, EngineError> {
+    pub fn connect_user(
+        &self,
+        output: &Output,
+        device: &DeviceId,
+    ) -> Result<ProfileId, EngineError> {
         let owner = self.settings().rooms.get(&output.id).cloned();
         let last = self.last_player(device);
         let candidates = [last, output.playback.profile.clone(), owner];

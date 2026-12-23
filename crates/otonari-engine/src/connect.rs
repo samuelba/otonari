@@ -106,7 +106,7 @@ async fn ask(
             }
             Err(error) => {
                 let error = shared.failed(profile, spotify, error);
-                tracing::warn!(%error, %profile, "cannot ask for Connect devices");
+                tracing::warn!(error = &error as &dyn std::error::Error, %profile, "cannot ask for Connect devices");
                 let rest = REST.saturating_mul(1 << before.min(8)).min(LONGEST_REST);
                 let failed = Failing {
                     spotify: spotify.clone(),

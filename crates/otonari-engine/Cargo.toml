@@ -10,6 +10,7 @@ authors.workspace = true
 publish = false
 
 [dependencies]
+futures = "0.3"
 otonari-core.workspace = true
 otonari-sonos.workspace = true
 otonari-spotify.workspace = true

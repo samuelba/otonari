@@ -8,8 +8,8 @@ use serde::Deserialize;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SpotifyError {
-    #[error("cannot reach Spotify: {0}")]
-    Unreachable(reqwest::Error),
+    #[error("cannot reach Spotify")]
+    Unreachable(#[source] reqwest::Error),
     #[error("Spotify sent something unexpected: {0}")]
     Unexpected(String),
     #[error("the Spotify login has expired or was revoked, log in again")]

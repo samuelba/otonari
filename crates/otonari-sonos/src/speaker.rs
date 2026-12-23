@@ -25,6 +25,8 @@ use crate::{Account, Enqueue, Network, Token};
 
 pub const PORT: u16 = 1400;
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// An older speaker answers only once it has found the music.
+const START_TIMEOUT: Duration = Duration::from_secs(20);
 /// A speaker looks every track up before it answers, about 80 ms each. Giving up early would leave
 /// tracks nobody checked.
 const QUEUE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -45,7 +47,7 @@ const OUTDATED: u16 = 1028;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SpeakerError {
-    #[error("the speaker does not answer: {0}")]
+    #[error("{}", if .0.is_timeout() { "the speaker takes too long to answer" } else { "the speaker does not answer" })]
     Unreachable(#[from] reqwest::Error),
     #[error(transparent)]
     Soap(#[from] SoapError),
@@ -577,7 +579,7 @@ impl Speaker {
     /// Cleaning up failed after something else did, which matters more to the caller.
     fn report_leftovers(&self, undone: Result<(), SpeakerError>) {
         if let Err(error) = undone {
-            tracing::warn!(%error, address = %self.address, "tracks stay in the queue");
+            tracing::warn!(error = &error as &dyn std::error::Error, address = %self.address, "tracks stay in the queue");
         }
     }
 
@@ -698,8 +700,13 @@ impl Speaker {
         action: &str,
         arguments: &[(&str, &str)],
     ) -> Result<Answer, SpeakerError> {
+        let timeout = if action == "Play" {
+            START_TIMEOUT
+        } else {
+            TIMEOUT
+        };
         Ok(parse_response(
-            &self.send(service, action, arguments, TIMEOUT).await?,
+            &self.send(service, action, arguments, timeout).await?,
         )?)
     }
 
