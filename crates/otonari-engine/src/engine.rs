@@ -1,0 +1,322 @@
+//! The state, who is told about it, and what runs in the background.
+
+use std::collections::BTreeMap;
+use std::net::{IpAddr, SocketAddr};
+use std::num::NonZeroU16;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use otonari_core::{DeviceId, Event, Output, OutputId, ProfileId, State};
+use otonari_sonos::monitor::{self, Timing, Update};
+use otonari_sonos::{Network, Speaker};
+use otonari_spotify::{Endpoints, Spotify, SpotifyError};
+use tokio::sync::{Notify, broadcast, mpsc};
+use tokio::task::{AbortHandle, JoinHandle};
+
+use crate::limit::Limits;
+use crate::logins::Logins;
+use crate::settings::Person;
+use crate::{EngineError, Settings, Store, connect, sonos};
+
+/// A client that falls further behind asks for a new snapshot.
+const BACKLOG: usize = 256;
+const PICTURE_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub store: Store,
+    /// Where Spotify is. Only tests change it.
+    pub spotify: Endpoints,
+    pub sonos: Timing,
+}
+
+/// Clones share everything. The background work ends with the last one.
+#[derive(Debug, Clone)]
+pub struct Engine {
+    pub(crate) shared: Arc<Shared>,
+    _background: Arc<Background>,
+}
+
+#[derive(Debug)]
+struct Background(Vec<JoinHandle<()>>);
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        self.0.iter().for_each(JoinHandle::abort);
+    }
+}
+
+/// Locks are taken in this order: `state`, `settings`, `logins`, and any other one last.
+#[derive(Debug)]
+pub(crate) struct Shared {
+    pub store: Store,
+    pub endpoints: Endpoints,
+    pub http: reqwest::Client,
+    /// Follows no redirects, so that it only talks to hosts that were checked.
+    pub pictures: reqwest::Client,
+    network: Network,
+    state: Mutex<State>,
+    settings: Mutex<Settings>,
+    pub logins: Mutex<Logins>,
+    events: broadcast::Sender<Event>,
+    speakers: Mutex<BTreeMap<DeviceId, Speaker>>,
+    /// Which accounts see a Connect device.
+    pub devices: Mutex<BTreeMap<DeviceId, Vec<ProfileId>>>,
+    pub limits: Limits,
+    sleep_timers: Mutex<BTreeMap<OutputId, SleepTimer>>,
+    /// Asks for news about Connect devices.
+    pub look: Notify,
+}
+
+/// Runs until dropped.
+#[derive(Debug)]
+struct SleepTimer {
+    profile: ProfileId,
+    task: AbortHandle,
+}
+
+impl Drop for SleepTimer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Engine {
+    /// Loads what is stored and starts to follow the household. Needs a Tokio runtime.
+    pub fn start(config: Config) -> Result<Self, EngineError> {
+        let settings = config.store.settings()?;
+        let network = Network::new().map_err(SpotifyError::from)?;
+        let pictures = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(PICTURE_TIMEOUT)
+            .build()
+            .map_err(SpotifyError::from)?;
+        let household = monitor::Config {
+            seeds: settings.sonos.speakers.clone(),
+            event_port: settings.sonos.event_port,
+            event_address: settings.sonos.event_address,
+            timing: config.sonos,
+        };
+        let shared = Arc::new(Shared {
+            store: config.store,
+            endpoints: config.spotify,
+            http: reqwest::Client::new(),
+            pictures,
+            network: network.clone(),
+            state: Mutex::default(),
+            settings: Mutex::new(settings),
+            logins: Mutex::default(),
+            events: broadcast::Sender::new(BACKLOG),
+            speakers: Mutex::default(),
+            devices: Mutex::default(),
+            limits: Limits::default(),
+            sleep_timers: Mutex::default(),
+            look: Notify::new(),
+        });
+        shared.log_everybody_in();
+        shared.publish_profiles();
+        let (sender, updates) = mpsc::channel(64);
+        let tasks = vec![
+            tokio::spawn(monitor::run(network, household, sender)),
+            tokio::spawn(shared.clone().follow_sonos(updates)),
+            tokio::spawn(connect::follow(shared.clone())),
+        ];
+        Ok(Self {
+            shared,
+            _background: Arc::new(Background(tasks)),
+        })
+    }
+
+    /// Everything as it is now, and every event after that.
+    pub fn subscribe(&self) -> (Event, broadcast::Receiver<Event>) {
+        let state = self.shared.state();
+        let events = self.shared.events.subscribe();
+        self.shared.look.notify_one();
+        (state.snapshot(now_ms()), events)
+    }
+
+    pub fn state(&self) -> State {
+        self.shared.state().clone()
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.shared.settings().clone()
+    }
+
+    /// The Spotify account of `profile`, to search and to read its library.
+    pub fn spotify(&self, profile: &ProfileId) -> Result<Spotify, EngineError> {
+        self.shared.spotify(profile)
+    }
+}
+
+impl Shared {
+    pub fn state(&self) -> MutexGuard<'_, State> {
+        lock(&self.state)
+    }
+
+    pub fn settings(&self) -> MutexGuard<'_, Settings> {
+        lock(&self.settings)
+    }
+
+    /// Changes the state and tells everybody, in the same order.
+    pub fn publish(&self, events: impl FnOnce(&State) -> Vec<Event>) {
+        let mut state = self.state();
+        for event in events(&state) {
+            *state = std::mem::take(&mut *state).apply(event.clone());
+            // Fails only when nobody listens.
+            let _ = self.events.send(event);
+        }
+    }
+
+    pub fn has_listeners(&self) -> bool {
+        self.events.receiver_count() > 0
+    }
+
+    pub fn person(&self, id: &ProfileId) -> Result<Person, EngineError> {
+        let settings = self.settings();
+        let person = settings.person(id).cloned();
+        person.ok_or_else(|| EngineError::UnknownProfile(id.clone()))
+    }
+
+    pub fn spotify(&self, profile: &ProfileId) -> Result<Spotify, EngineError> {
+        let person = self.person(profile)?;
+        let spotify = lock(&self.logins).get(profile);
+        spotify.ok_or(EngineError::NotLoggedIn(person.name))
+    }
+
+    /// Everybody who is logged in.
+    pub fn accounts(&self) -> Vec<(ProfileId, Spotify)> {
+        lock(&self.logins).all()
+    }
+
+    pub fn speaker(&self, room: &DeviceId) -> Result<Speaker, EngineError> {
+        lock(&self.speakers)
+            .get(room)
+            .cloned()
+            .ok_or_else(|| EngineError::UnknownOutput(OutputId::Sonos(room.clone())))
+    }
+
+    pub fn any_speaker(&self) -> Option<Speaker> {
+        lock(&self.speakers).values().next().cloned()
+    }
+
+    pub fn is_speaker(&self, url: &reqwest::Url) -> bool {
+        let host: Option<IpAddr> = url.host_str().and_then(|host| host.parse().ok());
+        let address = host.zip(url.port_or_known_default());
+        let speakers = lock(&self.speakers);
+        let mut addresses = speakers.values().map(Speaker::address);
+        url.scheme() == "http"
+            && address.is_some_and(|one| addresses.any(|it| it == SocketAddr::from(one)))
+    }
+
+    /// Saves changed settings, and applies them only if that worked.
+    pub fn change_settings<T>(
+        &self,
+        change: impl FnOnce(&mut Settings) -> Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
+        let mut settings = self.settings();
+        let mut new = settings.clone();
+        let result = change(&mut new)?;
+        self.store.save_settings(&new)?;
+        *settings = new;
+        drop(settings);
+        self.publish_profiles();
+        Ok(result)
+    }
+
+    pub fn publish_profiles(&self) {
+        self.publish(|state| {
+            let settings = self.settings();
+            let until = lock(&self.logins).until();
+            let rooms = state.outputs().values().filter_map(|output| {
+                let default_profile = settings.rooms.get(&output.id).cloned();
+                (default_profile != output.default_profile).then(|| Event::OutputChanged {
+                    output: Output {
+                        default_profile,
+                        ..output.clone()
+                    },
+                })
+            });
+            let mut events: Vec<_> = rooms.collect();
+            let mut profiles: Vec<_> = settings
+                .people
+                .iter()
+                .map(|person| person.profile(until.get(&person.id).copied()))
+                .collect();
+            profiles.sort_by(|a, b| a.id.cmp(&b.id));
+            if !profiles.iter().eq(state.profiles().values()) {
+                events.push(Event::ProfilesChanged { profiles });
+            }
+            events
+        });
+    }
+
+    /// Pauses `device` after `minutes`, if `profile` is still logged in then.
+    pub fn start_sleep_timer(
+        self: &Arc<Self>,
+        output: &OutputId,
+        device: DeviceId,
+        profile: ProfileId,
+        minutes: NonZeroU16,
+    ) {
+        let (shared, owner) = (Arc::downgrade(self), profile.clone());
+        let task = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(u64::from(minutes.get()) * 60)).await;
+            let Some(spotify) = shared
+                .upgrade()
+                .and_then(|shared| shared.spotify(&owner).ok())
+            else {
+                return;
+            };
+            if let Err(error) = spotify.pause(&device).await {
+                tracing::warn!(%error, "the sleep timer could not pause a device");
+            }
+            if let Some(shared) = shared.upgrade() {
+                shared.look.notify_one();
+            }
+        });
+        let task = task.abort_handle();
+        lock(&self.sleep_timers).insert(output.clone(), SleepTimer { profile, task });
+    }
+
+    pub fn cancel_sleep_timer(&self, output: &OutputId) {
+        lock(&self.sleep_timers).remove(output);
+    }
+
+    pub fn cancel_sleep_timers_of(&self, profile: &ProfileId) {
+        lock(&self.sleep_timers).retain(|_, timer| timer.profile != *profile);
+    }
+
+    async fn follow_sonos(self: Arc<Self>, mut updates: mpsc::Receiver<Update>) {
+        while let Some(update) = updates.recv().await {
+            if let Update::Rooms(rooms) = &update {
+                let mut speakers = lock(&self.speakers);
+                let old = std::mem::take(&mut *speakers);
+                *speakers = rooms
+                    .iter()
+                    .map(|room| {
+                        // Keeps the speaker, because its clones share the lock on the queue.
+                        let known = old.get(&room.uuid).cloned();
+                        let speaker = known
+                            .filter(|speaker| speaker.address() == room.address)
+                            .unwrap_or_else(|| Speaker::new(self.network.clone(), room.address));
+                        (room.uuid.clone(), speaker)
+                    })
+                    .collect();
+            }
+            self.publish(|state| sonos::events(state, &self.settings(), update, now_ms()));
+        }
+    }
+}
+
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn now_ms() -> u64 {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+}

@@ -1,6 +1,6 @@
 //! One speaker: commands to it, and questions about it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,7 +17,8 @@ use crate::rendering::RenderingChange;
 use crate::soap::{Request, Service, SoapError, parse_response};
 use crate::topology::{Room, parse_groups};
 use crate::transport::{
-    Mode, TransportChange, account_serial, parse_duration, parse_item, parse_status,
+    Mode, TransportChange, account_serial, parse_duration, parse_item, parse_items, parse_serials,
+    parse_status,
 };
 use crate::xml::{ParseError, parse};
 use crate::{Account, Enqueue, Network, Token};
@@ -29,8 +30,14 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const QUEUE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The most a speaker is known to accept at once. It refuses 50.
 const BATCH: usize = 16;
+/// How much of a queue to read at once.
+const PAGE: u32 = 200;
+/// Where a room plays its queue from, followed by its ID.
+const QUEUE: &str = "x-rincon-queue:";
 /// How often to start over when the queue changes at the same moment.
 const ATTEMPTS: usize = 5;
+/// A minute less than a day, in minutes.
+const LONGEST_SLEEP: u16 = 24 * 60 - 1;
 /// How far to look for a track that somebody moved.
 const NEARBY: u32 = 50;
 /// The speaker's answer to a change based on an old look at the queue.
@@ -169,6 +176,18 @@ impl Speaker {
             .map(drop)
     }
 
+    /// Stops the music after `minutes`, or never. The speaker keeps the time, so it works even when
+    /// Otonari is closed.
+    pub async fn set_sleep_timer(&self, minutes: Option<u16>) -> Result<(), SpeakerError> {
+        let time = minutes.map_or_else(String::new, |minutes| {
+            let minutes = minutes.min(LONGEST_SLEEP);
+            format!("{:02}:{:02}:00", minutes / 60, minutes % 60)
+        });
+        self.transport("ConfigureSleepTimer", &[("NewSleepTimerDuration", &time)])
+            .await
+            .map(drop)
+    }
+
     /// Makes this room follow `leader`.
     pub async fn join(&self, leader: &DeviceId) -> Result<(), SpeakerError> {
         self.set_source(&format!("x-rincon:{}", leader.as_str()))
@@ -177,6 +196,92 @@ impl Speaker {
 
     pub async fn leave(&self) -> Result<(), SpeakerError> {
         self.transport("BecomeCoordinatorOfStandaloneGroup", &[])
+            .await
+            .map(drop)
+    }
+
+    /// Everything in the queue, up to 1000 tracks.
+    pub async fn list_queue(&self) -> Result<otonari_core::Queue, SpeakerError> {
+        let (pages, version) = self.read_queue(1000).await?;
+        let pages = pages.iter().map(|page| parse_items(page));
+        let items = pages.collect::<Result<Vec<_>, _>>()?.concat();
+        let current = self.current_track().await?;
+        let exists = (1..=items.len()).contains(&(current as usize));
+        Ok(otonari_core::Queue {
+            current: exists.then_some(current),
+            items,
+            version,
+        })
+    }
+
+    /// The `sn` of every account this group can be heard from: that of the current track, and of all
+    /// others in the queue if that is what plays, or with `queued` in any case.
+    pub async fn accounts(&self, queued: bool) -> Result<BTreeSet<u32>, SpeakerError> {
+        let position = self.transport("GetPositionInfo", &[]).await?;
+        let playing = position.get("TrackURI").and_then(|uri| account_serial(uri));
+        let mut accounts: BTreeSet<_> = playing.into_iter().collect();
+        let source = self.transport("GetMediaInfo", &[]).await?;
+        let source = source.get("CurrentURI").map_or("", String::as_str);
+        if queued || source.starts_with(QUEUE) {
+            for page in self.read_queue(u32::MAX).await?.0 {
+                accounts.extend(parse_serials(&page)?);
+            }
+        }
+        Ok(accounts)
+    }
+
+    /// The queue's DIDL-Lite in pages, all from the same version.
+    async fn read_queue(&self, most: u32) -> Result<(Vec<String>, u32), SpeakerError> {
+        'attempt: for _ in 0..ATTEMPTS {
+            let (mut pages, mut start, mut version) = (Vec::new(), 0, None);
+            loop {
+                let answer = self.browse("Q:0", start, PAGE).await?;
+                let seen = number(&answer, "UpdateID")?;
+                if *version.get_or_insert(seen) != seen {
+                    continue 'attempt;
+                }
+                pages.push(text(&answer, "Result")?.to_owned());
+                start += PAGE;
+                if start >= number(&answer, "TotalMatches")?.min(most) {
+                    return Ok((pages, seen));
+                }
+            }
+        }
+        Err(SpeakerError::QueueChanged)
+    }
+
+    /// Plays the track at `position`, counted from 1, unless the queue is not the one with
+    /// `version` any more. `id` is this speaker's own ID.
+    pub async fn play_from_queue(
+        &self,
+        id: &DeviceId,
+        position: u32,
+        version: u32,
+    ) -> Result<(), SpeakerError> {
+        if self.queue().await?.version != version {
+            return Err(SpeakerError::QueueChanged);
+        }
+        self.set_source(&format!("{QUEUE}{}#0", id.as_str()))
+            .await?;
+        let position = position.to_string();
+        self.transport("Seek", &[("Unit", "TRACK_NR"), ("Target", &position)])
+            .await?;
+        self.resume().await
+    }
+
+    /// Removes the track at `position`, unless the queue is not the one with `version` any more.
+    pub async fn remove_from_queue(&self, position: u32, version: u32) -> Result<(), SpeakerError> {
+        let track = Range {
+            first: position,
+            count: 1,
+        };
+        // The length is only used for what is added next.
+        let queue = Queue { length: 0, version };
+        self.remove(track, queue).await.map(drop)
+    }
+
+    pub async fn clear_queue(&self) -> Result<(), SpeakerError> {
+        self.transport("RemoveAllTracksFromQueue", &[])
             .await
             .map(drop)
     }
@@ -203,7 +308,7 @@ impl Speaker {
         let (added, queue) = self.add_checked(first, account.serial, mode).await?;
         if mode == PlayMode::Now {
             let start = self.replace(first, account.serial, added, queue).await?;
-            self.set_source(&format!("x-rincon-queue:{}#0", id.as_str()))
+            self.set_source(&format!("{QUEUE}{}#0", id.as_str()))
                 .await?;
             let start = start.to_string();
             self.transport("Seek", &[("Unit", "TRACK_NR"), ("Target", &start)])
@@ -257,6 +362,12 @@ impl Speaker {
     pub async fn position(&self) -> Result<Option<u64>, SpeakerError> {
         let answer = self.transport("GetPositionInfo", &[]).await?;
         Ok(answer.get("RelTime").and_then(|time| parse_duration(time)))
+    }
+
+    pub async fn volume(&self) -> Result<Volume, SpeakerError> {
+        let answer = self.rendering("GetVolume", &[]).await?;
+        let volume = number(&answer, "CurrentVolume")?;
+        Ok(Volume::new(u8::try_from(volume).unwrap_or(u8::MAX)))
     }
 
     /// Asks for everything events would tell.

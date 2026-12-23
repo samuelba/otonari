@@ -153,6 +153,7 @@ async fn answer(
                 "DesiredVolume",
                 "DesiredMute",
                 "NewPlayMode",
+                "NewSleepTimerDuration",
             ]
             .iter()
             .map(|name| argument(name))
@@ -481,6 +482,38 @@ async fn learning_an_account_leaves_no_trace() {
 }
 
 #[tokio::test]
+async fn a_queue_can_be_read_and_changed() {
+    let (speaker, fake) = start(450, 3).await;
+    let queue = speaker.list_queue().await.unwrap();
+    assert_eq!((queue.items.len(), queue.current), (450, Some(3)));
+    speaker.remove_from_queue(2, queue.version).await.unwrap();
+    assert_eq!(fake.lock().unwrap().queue.len(), 449);
+    let id = "RINCON_1".parse().unwrap();
+    for outdated in [
+        speaker.remove_from_queue(2, queue.version).await,
+        speaker.play_from_queue(&id, 2, queue.version).await,
+    ] {
+        assert!(matches!(outdated, Err(SpeakerError::QueueChanged)));
+    }
+    assert_eq!(fake.lock().unwrap().queue.len(), 449);
+    let queue = speaker.list_queue().await.unwrap();
+    speaker
+        .play_from_queue(&id, 7, queue.version)
+        .await
+        .unwrap();
+    speaker.clear_queue().await.unwrap();
+    assert_eq!(speaker.list_queue().await.unwrap().items, []);
+    assert_eq!(
+        fake.lock().unwrap().log,
+        [
+            "SetAVTransportURI x-rincon-queue:RINCON_1#0",
+            "Seek 7",
+            "Play"
+        ]
+    );
+}
+
+#[tokio::test]
 async fn controls_reach_the_speaker() {
     let (speaker, fake) = start(0, 0).await;
     speaker.resume().await.unwrap();
@@ -494,6 +527,8 @@ async fn controls_reach_the_speaker() {
         repeat: Repeat::Off,
     };
     speaker.set_mode(mode).await.unwrap();
+    speaker.set_sleep_timer(Some(90)).await.unwrap();
+    speaker.set_sleep_timer(None).await.unwrap();
     speaker.join(&"RINCON_B".parse().unwrap()).await.unwrap();
     speaker.leave().await.unwrap();
     assert_eq!(
@@ -506,6 +541,8 @@ async fn controls_reach_the_speaker() {
             "SetVolume 20",
             "SetMute 1",
             "SetPlayMode SHUFFLE_NOREPEAT",
+            "ConfigureSleepTimer 01:30:00",
+            "ConfigureSleepTimer",
             "SetAVTransportURI x-rincon:RINCON_B",
             "BecomeCoordinatorOfStandaloneGroup",
         ]

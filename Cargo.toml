@@ -13,6 +13,7 @@ authors = ["Samuel Bachmann <samuel.bachmann@gmail.com>"]
 [workspace.dependencies]
 otonari-core = { path = "crates/otonari-core" }
 otonari-design = { path = "crates/otonari-design" }
+otonari-engine = { path = "crates/otonari-engine" }
 otonari-sonos = { path = "crates/otonari-sonos" }
 otonari-spotify = { path = "crates/otonari-spotify" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

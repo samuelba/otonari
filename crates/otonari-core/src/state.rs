@@ -176,10 +176,11 @@ mod tests {
 
     fn profile(id: &str, cap: Option<u8>) -> Profile {
         Profile {
-            id: ProfileId(id.into()),
+            id: id.parse().unwrap(),
             name: id.into(),
             has_sonos: true,
             has_spotify: false,
+            login_until: None,
             volume_cap: cap.map(Volume::new),
         }
     }
@@ -189,7 +190,7 @@ mod tests {
             output: room(name),
             playback: Playback {
                 status: Status::Playing,
-                profile: Some(ProfileId(profile.into())),
+                profile: Some(profile.parse().unwrap()),
                 ..Playback::default()
             },
         }
@@ -247,7 +248,7 @@ mod tests {
         assert_eq!(state.volume_cap(&room("kids")), Some(Volume::new(25)));
 
         let bedroom = Output {
-            default_profile: Some(ProfileId("kids".into())),
+            default_profile: Some("kids".parse().unwrap()),
             ..Output::new(room("kids"), "kids")
         };
         let state = state

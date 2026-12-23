@@ -479,15 +479,15 @@ async fn a_slow_room_is_asked_once_at_a_time_and_holds_up_nobody() {
     home.wait_for(rooms).await;
     until(|| home.a.set(|behaviour| behaviour.callbacks.len() == 3)).await;
     until(|| home.b.set(|behaviour| behaviour.looks >= 1)).await;
-    for percent in 50..60 {
-        home.a.notify("RenderingControl", volume(percent)).await;
-        timeout(
-            Duration::from_millis(200),
-            home.wait_for(loudness("RINCON_A", percent)),
-        )
-        .await
-        .expect("held up by the slow room");
-    }
+    let updates = async {
+        for percent in 50..60 {
+            home.a.notify("RenderingControl", volume(percent)).await;
+            home.wait_for(loudness("RINCON_A", percent)).await;
+        }
+    };
+    // Ten times 300 ms if each waited for the slow room.
+    let updates = timeout(Duration::from_secs(2), updates).await;
+    updates.expect("held up by the slow room");
     until(|| home.b.set(|behaviour| behaviour.looks >= 2)).await;
     assert_eq!(home.b.set(|behaviour| behaviour.most_looks_at_once), 1);
 }

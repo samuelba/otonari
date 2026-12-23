@@ -88,6 +88,11 @@ impl Spotify {
         }))
     }
 
+    /// Whether both came from the same login.
+    pub fn same_login(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// The login, which must be stored again whenever it changes: Spotify may replace the refresh
     /// token, and the old one then stops working.
     pub fn tokens(&self) -> watch::Receiver<Tokens> {

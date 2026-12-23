@@ -1,7 +1,7 @@
 //! What the desktop app, the web app and an agent can ask for. Unknown fields are errors: ignoring a
 //! misspelled `profile` would play from the wrong account.
 
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU32};
 
 use serde::{Deserialize, Serialize};
 
@@ -137,6 +137,17 @@ pub enum Action {
         minutes: NonZeroU16,
     },
     CancelSleepTimer,
+    /// Goes to a track of the queue, counted from 1. `version` is that of the
+    /// [`Queue`](crate::Queue) it was seen in.
+    PlayFromQueue {
+        position: NonZeroU32,
+        version: u32,
+    },
+    RemoveFromQueue {
+        position: NonZeroU32,
+        version: u32,
+    },
+    ClearQueue,
 }
 
 #[cfg(test)]
@@ -178,6 +189,9 @@ mod tests {
             r#"{"type":"leave"}"#,
             r#"{"type":"start_sleep_timer","minutes":30}"#,
             r#"{"type":"cancel_sleep_timer"}"#,
+            r#"{"type":"play_from_queue","position":3,"version":9}"#,
+            r#"{"type":"remove_from_queue","position":3,"version":9}"#,
+            r#"{"type":"clear_queue"}"#,
         ] {
             let command = parse(action).unwrap();
             let json = serde_json::to_value(command.action()).unwrap();
@@ -197,6 +211,8 @@ mod tests {
             r#"{"type":"set_volume","volume":180}"#,
             r#"{"type":"start_sleep_timer","minute":30}"#,
             r#"{"type":"start_sleep_timer","minutes":0}"#,
+            r#"{"type":"play_from_queue","position":0,"version":9}"#,
+            r#"{"type":"remove_from_queue","position":1}"#,
             r#"{"type":"join","leader":"sonos:RINCON_1"}"#,
             r#"{"type":"explode"}"#,
         ] {

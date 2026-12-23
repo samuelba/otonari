@@ -22,10 +22,69 @@ pub struct Page<T> {
     pub next: Option<u32>,
 }
 
+/// What a room plays next.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Queue {
+    pub items: Vec<Item>,
+    /// The position of the current track, counted from 1.
+    pub current: Option<u32>,
+    /// Changes with the queue. Commands name it, so that they never hit another track.
+    pub version: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SearchResults {
     pub tracks: Vec<Item>,
     pub albums: Vec<Entry>,
     pub artists: Vec<Entry>,
     pub playlists: Vec<Entry>,
+}
+
+/// What clients can ask about Spotify and somebody's library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Query {
+    Search {
+        text: String,
+        #[serde(default)]
+        offset: u32,
+    },
+    LikedTracks {
+        #[serde(default)]
+        offset: u32,
+    },
+    SavedAlbums {
+        #[serde(default)]
+        offset: u32,
+    },
+    Playlists {
+        #[serde(default)]
+        offset: u32,
+    },
+    RecentTracks,
+    TopTracks,
+    TopArtists,
+    /// What is on an album or a playlist.
+    Tracks {
+        of: MediaUri,
+        #[serde(default)]
+        offset: u32,
+    },
+    ArtistAlbums {
+        artist: MediaUri,
+        #[serde(default)]
+        offset: u32,
+    },
+    AreSaved {
+        media: Vec<MediaUri>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    Found(SearchResults),
+    Tracks(Page<Item>),
+    Entries(Page<Entry>),
+    Saved(Vec<bool>),
 }

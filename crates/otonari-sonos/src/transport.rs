@@ -1,9 +1,13 @@
 //! Playback events: what plays, and how.
 
+use std::collections::BTreeSet;
+
 use otonari_core::{Item, MediaUri, Repeat, Status};
 
+use roxmltree::Node;
+
 use crate::ParseError;
-use crate::xml::{last_change, parse, text, val};
+use crate::xml::{find, last_change, parse, text, val};
 
 /// What changed. Sonos leaves out what did not.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -79,18 +83,43 @@ pub fn parse_status(text: &str) -> Option<Status> {
 /// Reads a track's DIDL-Lite. `art_url` may be a path on the speaker.
 pub fn parse_item(didl: &str, track_uri: Option<&str>) -> Result<Item, ParseError> {
     let document = parse(didl)?;
-    let root = document.root();
-    let field = |name| text(root, name).unwrap_or_default();
-    Ok(Item {
+    Ok(item(document.root(), track_uri))
+}
+
+/// Reads the DIDL-Lite of a queue.
+pub fn parse_items(didl: &str) -> Result<Vec<Item>, ParseError> {
+    let document = parse(didl)?;
+    let items = document
+        .descendants()
+        .filter(|node| node.tag_name().name() == "item");
+    Ok(items
+        .map(|node| item(node, text(node, "res").as_deref()))
+        .collect())
+}
+
+/// The accounts the tracks of a queue play from.
+pub fn parse_serials(didl: &str) -> Result<BTreeSet<u32>, ParseError> {
+    let document = parse(didl)?;
+    let tracks = document
+        .descendants()
+        .filter(|node| node.tag_name().name() == "res");
+    Ok(tracks
+        .filter_map(|node| account_serial(node.text()?))
+        .collect())
+}
+
+fn item(node: Node<'_, '_>, track_uri: Option<&str>) -> Item {
+    let field = |name| text(node, name).unwrap_or_default();
+    Item {
         uri: track_uri.and_then(spotify_uri),
         title: field("title"),
         artist: field("creator"),
         album: field("album"),
-        art_url: text(root, "albumArtURI"),
-        duration_ms: crate::xml::find(root, "res")
+        art_url: text(node, "albumArtURI"),
+        duration_ms: find(node, "res")
             .and_then(|node| node.attribute("duration"))
             .and_then(parse_duration),
-    })
+    }
 }
 
 /// The `sn` in a queued URI: which account it plays from.
@@ -179,6 +208,21 @@ mod tests {
         assert_eq!(
             item.uri.unwrap().to_string(),
             "spotify:track:4uLU6hMCjMI75M1A2tKUQC"
+        );
+    }
+
+    #[test]
+    fn reads_a_queue() {
+        let row = didl();
+        let row = &row[row.find("<item").unwrap()..row.find("</DIDL").unwrap()];
+        let head = &didl()[..didl().find("<item").unwrap()].to_owned();
+        let items = parse_items(&format!("{head}{row}{row}</DIDL-Lite>")).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0], parse_item(&didl(), Some(URI)).unwrap());
+        assert!(
+            parse_items(&format!("{head}</DIDL-Lite>"))
+                .unwrap()
+                .is_empty()
         );
     }
 

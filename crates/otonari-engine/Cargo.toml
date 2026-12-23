@@ -1,0 +1,29 @@
+[package]
+name = "otonari-engine"
+description = "Keeps the household's state and sends every command to the right output and account"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+otonari-core.workspace = true
+otonari-sonos.workspace = true
+otonari-spotify.workspace = true
+reqwest = { workspace = true, features = ["rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url = "2"
+
+[dev-dependencies]
+axum = { workspace = true, features = ["form", "json", "query"] }
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -10,11 +10,11 @@ pub mod profile;
 pub mod state;
 pub mod volume;
 
-pub use catalog::{Entry, Page, SearchResults};
+pub use catalog::{Answer, Entry, Page, Query, Queue, SearchResults};
 pub use command::{Action, Command, InvalidCommand, MediaList, PlayMode};
 pub use media::{MediaKind, MediaUri};
 pub use output::{DeviceId, InvalidOutputId, Output, OutputId};
 pub use playback::{Item, Playback, Repeat, Status};
-pub use profile::{Profile, ProfileId};
+pub use profile::{InvalidProfileId, Profile, ProfileId};
 pub use state::{Event, State};
 pub use volume::{InvalidVolume, Volume};

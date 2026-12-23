@@ -1,0 +1,141 @@
+//! Settings and logins on disk, readable only by their owner.
+
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use otonari_core::ProfileId;
+use otonari_spotify::Tokens;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::Settings;
+
+#[derive(Debug, Clone)]
+pub struct Store {
+    directory: PathBuf,
+}
+
+impl Store {
+    pub fn open(directory: impl Into<PathBuf>) -> io::Result<Self> {
+        let directory = directory.into();
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(directory.join("logins"))?;
+        Ok(Self { directory })
+    }
+
+    /// Fails for a damaged file instead of starting over, which would overwrite it later.
+    pub fn settings(&self) -> io::Result<Settings> {
+        Ok(read(&self.settings_path())?.unwrap_or_default())
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> io::Result<()> {
+        write(&self.settings_path(), settings)
+    }
+
+    pub fn login(&self, profile: &ProfileId) -> io::Result<Option<Tokens>> {
+        read(&self.login_path(profile))
+    }
+
+    pub fn save_login(&self, profile: &ProfileId, tokens: &Tokens) -> io::Result<()> {
+        write(&self.login_path(profile), tokens)
+    }
+
+    pub fn delete_login(&self, profile: &ProfileId) -> io::Result<()> {
+        match fs::remove_file(self.login_path(profile)) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    fn settings_path(&self) -> PathBuf {
+        self.directory.join("settings.json")
+    }
+
+    fn login_path(&self, profile: &ProfileId) -> PathBuf {
+        self.directory
+            .join("logins")
+            .join(format!("{profile}.json"))
+    }
+}
+
+fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+    let text = match fs::read(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    serde_json::from_slice(&text).map(Some).map_err(|error| {
+        // Only the place: the text around it may be a token.
+        let place = format!("line {}, column {}", error.line(), error.column());
+        io::Error::new(
+            ErrorKind::InvalidData,
+            format!("{} is damaged at {place}", path.display()),
+        )
+    })
+}
+
+/// Replaces the file in one step, so that a crash leaves the old or the new one.
+fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let new = path.with_extension("new");
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&new)?;
+    file.write_all(&serde_json::to_vec_pretty(value)?)?;
+    file.sync_all()?;
+    fs::rename(&new, path)?;
+    path.parent()
+        .map_or(Ok(()), |parent| File::open(parent)?.sync_all())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    fn tokens() -> Tokens {
+        serde_json::from_str(r#"{"access":"a","refresh":"r","access_until":1,"authorized_at":1}"#)
+            .unwrap()
+    }
+
+    #[test]
+    fn logins_are_private_and_can_be_forgotten() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("otonari")).unwrap();
+        let kids = "kids".parse().unwrap();
+        assert_eq!(store.login(&kids).unwrap(), None);
+        store.save_login(&kids, &tokens()).unwrap();
+        assert_eq!(store.login(&kids).unwrap(), Some(tokens()));
+        let mode = |path: &str| {
+            let path = directory.path().join("otonari").join(path);
+            fs::metadata(path).unwrap().permissions().mode() & 0o777
+        };
+        assert_eq!(mode("logins"), 0o700);
+        assert_eq!(mode("logins/kids.json"), 0o600);
+        store.delete_login(&kids).unwrap();
+        store.delete_login(&kids).unwrap();
+        assert_eq!(store.login(&kids).unwrap(), None);
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_and_not_quoted() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        assert_eq!(store.settings().unwrap(), Settings::default());
+        let path = directory.path().join("settings.json");
+        fs::write(&path, r#"{"client_id": "secret-thing"}"#).unwrap();
+        let error = store.settings().unwrap_err().to_string();
+        assert!(
+            error.contains("damaged") && !error.contains("secret"),
+            "{error}"
+        );
+        assert!(path.exists());
+    }
+}
