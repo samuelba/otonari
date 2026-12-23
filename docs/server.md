@@ -53,7 +53,9 @@ On a phone, “Add to home screen” in the browser's menu installs it like an a
 
 There is one password for the household. Whoever has it can play music everywhere and change every
 setting. Five wrong tries from one address lock that address out for five minutes. A login lasts
-until it has not been used for 30 days, and changing the password ends all of them.
+until it has not been used for 30 days, and changing the password ends all of them. An
+[AI agent](agent.md) does not need the password. It has a key of its own, which a new password ends
+too.
 
 To keep the password itself out of `.env`, use its Argon2id hash, with every `$` written as `$$`:
 

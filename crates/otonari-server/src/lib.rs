@@ -1,5 +1,6 @@
 //! Otonari for a home server. Whoever knows the password gets the engine and the web app.
 
+mod agent;
 mod api;
 mod attempts;
 pub mod config;
@@ -83,12 +84,14 @@ impl Server {
             .route("/api/queue", get(api::queue))
             .route("/api/art", get(api::art))
             .route("/api/setup", get(api::setup).post(api::change))
+            .route("/api/agent-key", post(api::agent_key))
             .route("/api/sonos-accounts", post(api::sonos_accounts))
             .route("/api/spotify-login", post(api::begin_spotify_login))
             .route("/auth/spotify/callback", get(api::finish_spotify_login))
             .route("/auth/page.css", get(api::page_style))
             .layer(DefaultBodyLimit::max(LONGEST_BODY));
-        api.fallback_service(files.with_state(()))
+        api.merge(agent::router(&server))
+            .fallback_service(files.with_state(()))
             .layer(from_fn_with_state(server.clone(), guard::guard))
             .with_state(server)
             .into_make_service_with_connect_info()

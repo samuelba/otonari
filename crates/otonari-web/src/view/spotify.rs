@@ -9,7 +9,7 @@ use super::settings::{Section, change};
 use crate::api;
 use crate::app::use_app;
 use crate::icon::{Glyph, Icon};
-use crate::widget::{IconButton, Note, Pill};
+use crate::widget::{CopyLine, Note, Pill};
 
 const DASHBOARD: &str = "https://developer.spotify.com/dashboard";
 
@@ -52,16 +52,6 @@ fn Steps(known: Option<String>, is_editing: RwSignal<bool>) -> impl IntoView {
     let can_log_in = app
         .setup
         .with_untracked(|setup| setup.as_ref().is_some_and(|setup| setup.can_log_in));
-    let copy = move || {
-        let text = redirect();
-        spawn_local(async move {
-            app.say(if api::copy(&text).await {
-                "Copied"
-            } else {
-                "The browser cannot copy here. Select the address instead."
-            });
-        });
-    };
     let is_change = known.is_some();
     let draft = RwSignal::new(known.unwrap_or_default());
     let save = move |event: leptos::ev::SubmitEvent| {
@@ -88,10 +78,7 @@ fn Steps(known: Option<String>, is_editing: RwSignal<bool>) -> impl IntoView {
                 </li>
                 <li>
                     <span>"Enter this as a redirect URI:"</span>
-                    <span class="copy">
-                        <code>{redirect}</code>
-                        <IconButton icon=Icon::Copy label="Copy" press=copy/>
-                    </span>
+                    <CopyLine text=Signal::derive(redirect)/>
                 </li>
                 <li>"Add everybody who listens under “User Management”."</li>
                 <li>

@@ -8,7 +8,7 @@ mod paths;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use otonari_engine::{Config, Engine, Store, soloist};
 use tracing_subscriber::EnvFilter;
 
@@ -19,14 +19,22 @@ const DEFAULT_LOG: &str =
 
 /// One player for Spotify and Sonos.
 #[derive(Debug, Parser)]
-#[command(version)]
+#[command(version, args_conflicts_with_subcommands = true)]
 struct Cli {
+    #[command(subcommand)]
+    task: Option<Job>,
     /// Where settings and logins are kept
-    #[arg(long, value_name = "FOLDER")]
+    #[arg(long, global = true, value_name = "FOLDER")]
     data: Option<PathBuf>,
     /// Show everything, but change nothing: no music, no volume, no settings
     #[arg(long)]
     look_only: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum Job {
+    /// Connect an AI agent with the Otonari that is open. Agents start this themselves
+    Mcp,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -39,6 +47,9 @@ fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let folder = cli.data.or_else(paths::data);
     let folder = folder.context("there is no home folder to keep the settings in")?;
+    if let Some(Job::Mcp) = cli.task {
+        return desktop::agent::relay(&folder);
+    }
     let store = Store::open(&folder).context("cannot open the settings folder")?;
     let runtime = tokio::runtime::Runtime::new()?;
     let Some(_only_one) = store.lock()? else {
@@ -64,7 +75,7 @@ fn main() -> anyhow::Result<()> {
     } else {
         link::Link::new(engine.clone())
     };
-    let done = app::run(link, folder.join("window.json"));
+    let done = app::run(link, &folder);
     runtime.block_on(engine.close());
     Ok(done?)
 }

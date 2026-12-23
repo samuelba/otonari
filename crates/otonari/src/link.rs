@@ -1,5 +1,7 @@
 //! The window's connection to the engine. Errors arrive as text, ready to be shown.
 
+use std::path::Path;
+
 use futures::{SinkExt as _, Stream};
 use otonari_core::api::{SonosAccount, sentence as text};
 use otonari_core::{
@@ -7,6 +9,8 @@ use otonari_core::{
 };
 use otonari_engine::{Engine, EngineError, Settings};
 use tokio::sync::broadcast::error::RecvError;
+
+use crate::desktop::agent::Door;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -65,6 +69,12 @@ impl Link {
         change: impl FnOnce(&Engine) -> std::result::Result<T, EngineError>,
     ) -> Result<T> {
         change(self.changing()?).map_err(text)
+    }
+
+    /// Lets AI agents on this computer in, until the door is dropped.
+    pub fn let_agents_in(&self, folder: &Path) -> Result<Door> {
+        let door = Door::open(self.changing()?.clone(), folder);
+        door.map_err(|error| format!("AI agents cannot connect: {error}"))
     }
 
     pub fn settings(&self) -> Settings {
@@ -175,6 +185,7 @@ mod tests {
         assert_eq!(played.unwrap_err(), refused);
         let added = link.set(|engine| engine.add_person("Sam"));
         assert_eq!(added.unwrap_err(), refused);
+        assert!(link.let_agents_in(folder.path()).is_err());
         assert!(link.settings().people.is_empty());
     }
 

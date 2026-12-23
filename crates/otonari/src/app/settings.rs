@@ -1,6 +1,8 @@
 //! Changing who listens, with which account and where. The first start asks for the same things.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use iced::{Task, task};
 use otonari_core::api::SonosAccount;
@@ -21,7 +23,7 @@ pub enum Setting {
     EditClientId,
     ClientId(String),
     SaveClientId,
-    Copy(&'static str),
+    Copy(Cow<'static, str>),
     OpenPage(&'static str),
     PersonName(String),
     AddPerson,
@@ -44,6 +46,8 @@ pub enum Setting {
     /// Whether this computer plays.
     PlayHere(bool),
     PlaysHere(Result<(), String>),
+    /// Whether AI agents get in.
+    Agent(bool),
     Appearance(Appearance),
     /// Leaves the first-start screen.
     Finish,
@@ -67,6 +71,8 @@ pub struct Setup {
     pub searching: bool,
     /// Whose Sonos account is whose, by serial.
     pub linked: BTreeMap<u32, ProfileId>,
+    /// Connects Claude Code with this Otonari.
+    pub agent_command: String,
 }
 
 impl Setup {
@@ -98,7 +104,7 @@ impl App {
             Setting::SaveClientId => self.save_client_id(),
             Setting::Copy(text) => {
                 self.say("Copied");
-                return iced::clipboard::write(text.to_owned());
+                return iced::clipboard::write(text.into_owned());
             }
             Setting::OpenPage(page) => login::open(page),
             Setting::PersonName(name) => {
@@ -169,10 +175,9 @@ impl App {
                 let turned = self.link.clone().play_here(on);
                 return Task::perform(turned, |done| Message::Set(Setting::PlaysHere(done)));
             }
+            Setting::Agent(on) => self.turn_agents(on),
             Setting::Appearance(appearance) => {
-                self.prefs.appearance = appearance;
-                self.dress();
-                self.remember();
+                self.wear(appearance);
                 Ok(())
             }
             Setting::Finish => {
@@ -186,6 +191,28 @@ impl App {
             self.say(error);
         }
         Task::none()
+    }
+
+    fn wear(&mut self, appearance: Appearance) {
+        self.prefs.appearance = appearance;
+        self.dress();
+        self.remember();
+    }
+
+    fn turn_agents(&mut self, on: bool) -> Result<(), String> {
+        self.let_agents_in(on)?;
+        self.prefs.agent = on;
+        self.remember();
+        Ok(())
+    }
+
+    pub(super) fn let_agents_in(&mut self, on: bool) -> Result<(), String> {
+        self.door = None;
+        if on {
+            let folder = self.folder.as_deref().unwrap_or(Path::new("."));
+            self.door = Some(self.link.let_agents_in(folder)?);
+        }
+        Ok(())
     }
 
     fn limit_to(&self, id: ProfileId, cap: Option<Volume>) -> Task<Message> {

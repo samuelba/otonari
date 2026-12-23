@@ -1,4 +1,4 @@
-//! Who is logged in to the web app. Survives a restart.
+//! Who is logged in to the web app, and the key for an AI agent. Survives a restart.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -24,6 +24,9 @@ struct Stored {
     password: String,
     /// When each session ends, in Unix seconds, by the hash of its token.
     sessions: BTreeMap<String, u64>,
+    /// The hash of the key for agents. Without one, none gets in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent: Option<String>,
 }
 
 #[derive(Debug)]
@@ -34,7 +37,7 @@ pub struct Sessions {
 }
 
 impl Sessions {
-    /// Keeps the sessions in the file at `path`, unless the password is another one now.
+    /// Keeps what the file at `path` has, unless the password is another one now.
     pub fn open(path: PathBuf, password: &str) -> anyhow::Result<Self> {
         let stored: Option<Stored> = store::read(&path)?;
         let stored = stored.unwrap_or_default();
@@ -44,7 +47,7 @@ impl Sessions {
         } else {
             Stored {
                 password: password.as_hash().to_owned(),
-                sessions: BTreeMap::new(),
+                ..Stored::default()
             }
         };
         store::write(&path, &stored)?;
@@ -61,9 +64,7 @@ impl Sessions {
 
     /// The secret of a new session.
     pub fn begin(&self) -> io::Result<String> {
-        let mut bytes = [0; 32];
-        getrandom::fill(&mut bytes).expect("the system has a random number generator");
-        let token = hex(&bytes);
+        let token = secret();
         let mut stored = self.stored();
         let now = now();
         stored.sessions.retain(|_, until| *until > now);
@@ -107,9 +108,41 @@ impl Sessions {
         Ok(())
     }
 
+    pub fn has_agent(&self) -> bool {
+        self.stored().agent.is_some()
+    }
+
+    pub fn is_agent(&self, key: &str) -> bool {
+        self.stored().agent.as_ref() == Some(&id(key))
+    }
+
+    /// Lets agents in with a new key, and only with that one.
+    pub fn let_agent_in(&self) -> io::Result<String> {
+        let key = secret();
+        self.set_agent(Some(id(&key)))?;
+        Ok(key)
+    }
+
+    pub fn keep_agent_out(&self) -> io::Result<()> {
+        self.set_agent(None)
+    }
+
+    fn set_agent(&self, agent: Option<String>) -> io::Result<()> {
+        let mut stored = self.stored();
+        let before = std::mem::replace(&mut stored.agent, agent);
+        // What the settings show has to be what counts after a restart too.
+        store::write(&self.path, &*stored).inspect_err(|_| stored.agent = before)
+    }
+
     fn stored(&self) -> MutexGuard<'_, Stored> {
         self.stored.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn secret() -> String {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).expect("the system has a random number generator");
+    hex(&bytes)
 }
 
 /// Tokens are random, so a fast hash is enough. Looking a hash up also tells nothing about a token
@@ -158,6 +191,33 @@ mod tests {
         let token = open(&folder, PASSWORD).begin().unwrap();
         let text = std::fs::read_to_string(folder.path().join("sessions.json")).unwrap();
         assert!(!text.contains(&token) && !text.contains(PASSWORD));
+    }
+
+    #[test]
+    fn only_the_newest_key_lets_an_agent_in() {
+        let folder = tempfile::tempdir().unwrap();
+        let sessions = open(&folder, PASSWORD);
+        assert!(!sessions.has_agent() && !sessions.is_agent(""));
+        let old = sessions.let_agent_in().unwrap();
+        let new = sessions.let_agent_in().unwrap();
+        assert!(!sessions.is_agent(&old) && sessions.is_agent(&new));
+        assert!(!sessions.is_valid(&new), "it does not open the web app");
+        let text = std::fs::read_to_string(folder.path().join("sessions.json")).unwrap();
+        assert!(!text.contains(&new));
+        assert!(open(&folder, PASSWORD).is_agent(&new));
+        sessions.keep_agent_out().unwrap();
+        assert!(!sessions.is_agent(&new) && !open(&folder, PASSWORD).has_agent());
+        sessions.let_agent_in().unwrap();
+        assert!(!open(&folder, "another horse").has_agent());
+    }
+
+    #[test]
+    fn an_agent_stays_when_that_cannot_be_changed() {
+        let folder = tempfile::tempdir().unwrap();
+        let sessions = open(&folder, PASSWORD);
+        let key = sessions.let_agent_in().unwrap();
+        drop(folder);
+        assert!(sessions.keep_agent_out().is_err() && sessions.is_agent(&key));
     }
 
     #[test]

@@ -20,10 +20,11 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 otonari-core.workspace = true
 otonari-design.workspace = true
 otonari-engine.workspace = true
+otonari-mcp.workspace = true
 otonari-spotify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "signal"] }
+tokio = { workspace = true, features = ["io-std", "net", "rt-multi-thread", "signal"] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"

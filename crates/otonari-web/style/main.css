@@ -1375,6 +1375,22 @@ input[type="search"] {
   font-size: 13px;
 }
 
+.risk {
+  display: flex;
+  gap: var(--space-m);
+  align-items: flex-start;
+}
+
+.risk .glyph {
+  flex: none;
+  color: var(--danger);
+}
+
+.new-key {
+  display: grid;
+  gap: var(--space-s);
+}
+
 /* The door */
 
 .door {

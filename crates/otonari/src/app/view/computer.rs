@@ -138,7 +138,7 @@ impl App {
                     "Copy",
                     look,
                     look.text,
-                    Some(set(Setting::Copy(KEY)))
+                    Some(set(Setting::Copy(KEY.into())))
                 )
             ]
             .align_y(Alignment::Center)

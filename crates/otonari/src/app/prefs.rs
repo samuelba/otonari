@@ -35,6 +35,8 @@ pub struct Prefs {
     pub output: Option<OutputId>,
     /// The first-start screen was left, maybe without a Spotify account.
     pub welcomed: bool,
+    /// Whether AI agents on this computer get in.
+    pub agent: bool,
     pub width: f32,
     pub height: f32,
 }
@@ -46,6 +48,7 @@ impl Default for Prefs {
             viewer: None,
             output: None,
             welcomed: false,
+            agent: false,
             width: 1280.0,
             height: 820.0,
         }

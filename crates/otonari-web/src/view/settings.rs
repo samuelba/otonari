@@ -5,6 +5,7 @@ use leptos::task::spawn_local;
 use otonari_core::api::{BeginLogin, Change, LoginPage, Setup};
 use otonari_core::{Output, OutputId, Profile, ProfileId, Volume};
 
+use super::agent::Agent;
 use super::spotify::{SonosAccounts, SpotifyApp};
 use crate::api;
 use crate::app::{App, use_app};
@@ -33,7 +34,7 @@ pub fn change(app: App, change: Change, done: impl FnOnce(bool) + 'static) {
     });
 }
 
-async fn load(app: App) {
+pub async fn load(app: App) {
     match app.noted(api::get::<Setup>("/api/setup").await) {
         Ok(setup) => app.setup.set(Some(setup)),
         Err(error) => app.say(error),
@@ -52,6 +53,7 @@ pub fn Settings() -> impl IntoView {
             <SonosAccounts/>
             <Look/>
             <SpotifyApp/>
+            <Agent/>
             <About/>
         </div>
     }

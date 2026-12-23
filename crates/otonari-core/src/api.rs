@@ -5,6 +5,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{MediaUri, OutputId, ProfileId, Query, Volume};
 
+/// To read before an AI agent is let in.
+pub const AGENT_RISK: &str = "Spotify's rules say not to create “an agent or assistant”, and not \
+    to feed its content into AI models. Turning this on may break them, and Spotify could block \
+    your client ID.";
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Login {
     pub password: String,
@@ -56,6 +61,22 @@ pub struct Setup {
     pub can_log_in: bool,
     /// Whose Sonos account is whose, by serial.
     pub linked: Vec<(u32, ProfileId)>,
+    /// Where an AI agent connects.
+    pub agent_address: String,
+    /// Whether one may.
+    pub has_agent: bool,
+}
+
+/// What an AI agent has to send to get in. Nobody can look it up again.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentKey {
+    pub key: String,
+}
+
+impl std::fmt::Debug for AgentKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgentKey").finish_non_exhaustive()
+    }
 }
 
 /// A Spotify account linked in Sonos.
@@ -95,6 +116,8 @@ pub enum Change {
         profile: ProfileId,
         serial: u32,
     },
+    /// Takes the key back from the AI agent.
+    StopAgent,
 }
 
 /// Lets `profile` log in to Spotify. The answer is a [`LoginPage`].
@@ -134,6 +157,10 @@ mod tests {
             password: "secret".into(),
         };
         assert!(!format!("{login:?}").contains("secret"));
+        let key = AgentKey {
+            key: "secret".into(),
+        };
+        assert!(!format!("{key:?}").contains("secret"));
     }
 
     #[test]

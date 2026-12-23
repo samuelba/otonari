@@ -13,7 +13,7 @@ use otonari_core::{
 
 use super::art::{self, Key as CoverKey};
 use super::style::Look;
-use super::{App, CONTENT, Message, Page, SEARCH, Seek, now_ms};
+use super::{App, CONTENT, Message, PREFS, Page, SEARCH, Seek, now_ms};
 use crate::desktop::mpris::{Control, Shown};
 
 const TYPING: Duration = Duration::from_millis(300);
@@ -571,9 +571,9 @@ impl App {
     }
 
     pub(super) fn remember(&self) {
-        let path = self.path.as_ref().filter(|_| self.link.can_change());
-        if let Some(path) = path {
-            self.prefs.save(path);
+        let folder = self.folder.as_ref().filter(|_| self.link.can_change());
+        if let Some(folder) = folder {
+            self.prefs.save(&folder.join(PREFS));
         }
     }
 }

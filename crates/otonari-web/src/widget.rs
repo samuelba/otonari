@@ -1,6 +1,7 @@
 //! Controls that more than one page uses.
 
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use otonari_core::client::time;
 use otonari_core::{Action, MediaKind, Output, OutputId, Repeat};
 use wasm_bindgen::JsCast as _;
@@ -466,4 +467,26 @@ pub fn Sentinel(seen: impl Fn() + 'static) -> impl IntoView {
         }
     });
     view! { <div node_ref=end class="note sentinel">"Loading…"</div> }
+}
+
+/// Something to enter elsewhere.
+#[component]
+pub fn CopyLine(#[prop(into)] text: Signal<String>) -> impl IntoView {
+    let app = use_app();
+    let copy = move || {
+        let text = text.get_untracked();
+        spawn_local(async move {
+            app.say(if api::copy(&text).await {
+                "Copied"
+            } else {
+                "The browser cannot copy here. Select the text instead."
+            });
+        });
+    };
+    view! {
+        <span class="copy">
+            <code>{text}</code>
+            <IconButton icon=Icon::Copy label="Copy" press=copy/>
+        </span>
+    }
 }

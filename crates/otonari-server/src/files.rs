@@ -53,7 +53,8 @@ fn page(index: &str, path: &str) -> Response {
         .rsplit('/')
         .next()
         .is_some_and(|name| name.contains('.'));
-    if is_file {
+    // Agents look there for ways to log in, and would take the page for an answer.
+    if is_file || path.starts_with("/.well-known/") {
         return StatusCode::NOT_FOUND.into_response();
     }
     Html(index.to_owned()).into_response()

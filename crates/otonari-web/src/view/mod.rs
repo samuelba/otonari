@@ -1,6 +1,7 @@
 //! Where to go, the page itself, the rooms beside it and the player below. The style decides which
 //! of them fit.
 
+mod agent;
 mod collection;
 mod home;
 mod library;

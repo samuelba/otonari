@@ -36,7 +36,9 @@ pub async fn follow(shared: Arc<Shared>) {
     let mut after_command = false;
     loop {
         if shared.has_listeners() {
+            let started = Instant::now();
             look(&shared, &mut failing, after_command).await;
+            shared.looked.send_replace(Some(started));
         }
         let playing = shared.state().outputs().values().any(|output| {
             matches!(output.id, OutputId::Connect(_)) && output.playback.status == Status::Playing

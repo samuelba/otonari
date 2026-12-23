@@ -9,15 +9,15 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER, SET_COOKIE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use otonari_core::api::{
-    Ask, BeginLogin, Change, Login, LoginPage, Problem, Save, Session, Setup, SonosAccount,
-    sentence,
+    AgentKey, Ask, BeginLogin, Change, Login, LoginPage, Problem, Save, Session, Setup,
+    SonosAccount, sentence,
 };
 use otonari_core::{Answer, Command, OutputId, Queue};
 use otonari_engine::EngineError;
 use serde::Deserialize;
 
-use crate::Server;
 use crate::guard::Token;
+use crate::{Server, agent};
 
 const LONGEST_NAME: usize = 40;
 
@@ -206,6 +206,8 @@ pub async fn setup(State(server): State<Arc<Server>>) -> Json<Setup> {
         client_id: settings.client_id.map(String::from),
         redirect: server.public.redirect(),
         can_log_in: server.public.can_log_in(),
+        agent_address: format!("{}{}", server.public.origin(), agent::PATH),
+        has_agent: server.sessions.has_agent(),
     })
 }
 
@@ -231,8 +233,15 @@ pub async fn change(
         Change::VolumeCap { profile, cap } => engine.set_volume_cap(&profile, cap).await?,
         Change::RoomOwner { room, owner } => engine.set_room_owner(&room, owner.as_ref()).await?,
         Change::LinkSonos { profile, serial } => engine.link_sonos(&profile, serial).await?,
+        Change::StopAgent => server.sessions.keep_agent_out()?,
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Lets an AI agent in, with a new key.
+pub async fn agent_key(State(server): State<Arc<Server>>) -> Result<Json<AgentKey>> {
+    let key = server.sessions.let_agent_in()?;
+    Ok(Json(AgentKey { key }))
 }
 
 /// Changes a queue for a moment, so it is not a mere question.

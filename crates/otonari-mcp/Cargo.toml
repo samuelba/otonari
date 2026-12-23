@@ -1,0 +1,32 @@
+[package]
+name = "otonari-mcp"
+description = "Lets an AI agent choose the music, through the Model Context Protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+otonari-core.workspace = true
+otonari-engine.workspace = true
+rmcp = { version = "3.17", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
+serde.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tracing.workspace = true
+
+[dev-dependencies]
+axum = { workspace = true, features = ["form", "json", "query"] }
+futures = "0.3"
+otonari-soloist.workspace = true
+otonari-sonos.workspace = true
+otonari-spotify.workspace = true
+rmcp = { version = "3.17", default-features = false, features = ["client"] }
+serde_json.workspace = true
+tempfile = "3"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
+
+[lints]
+workspace = true

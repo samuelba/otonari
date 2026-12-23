@@ -1,6 +1,7 @@
 //! The window: where to go on the left, rooms on the right, the player below. Narrow windows keep
 //! one of them at a time.
 
+mod agent;
 mod computer;
 mod lists;
 mod pages;

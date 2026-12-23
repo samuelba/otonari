@@ -82,6 +82,45 @@ test("people can be added, limited and removed", async ({ page }) => {
   expect(found).toEqual([]);
 });
 
+test("an agent gets in with a key until it is turned off", async ({ page, request, baseURL }) => {
+  await page.setExtraHTTPHeaders(from("192.0.2.4"));
+  const found = problems(page);
+  await page.addInitScript(() => localStorage.setItem("otonari", '{"welcomed":true}'));
+  await page.goto("/settings");
+  await page.getByLabel("Password").fill("correct horse");
+  await page.getByRole("button", { name: "Open" }).click();
+  const agent = page.locator("section", { has: page.getByRole("heading", { name: "AI agent" }) });
+  await expect(agent).toContainText("Spotify could block your client ID");
+  const knock = async (key) => {
+    const answer = await request.post("/mcp", {
+      headers: { Authorization: `Bearer ${key}`, Accept: "application/json, text/event-stream" },
+      data: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+    });
+    return answer.status();
+  };
+  expect(await knock("guess")).toBe(404);
+  const command = async () => {
+    const text = await agent.locator("code").textContent();
+    expect(text).toContain(`--transport http otonari ${new URL("/mcp", baseURL)} --header`);
+    return text.match(/Bearer ([0-9a-f]{64})"$/)[1];
+  };
+  await agent.getByRole("button", { name: "Turn on" }).click();
+  await expect(agent.locator("code")).toBeVisible();
+  const old = await command();
+  expect(await knock(old)).toBe(200);
+  await agent.getByRole("button", { name: "New key" }).click();
+  await expect(agent.locator("code")).not.toContainText(old);
+  const key = await command();
+  expect([await knock(old), await knock(key)]).toEqual([401, 200]);
+  await page.reload();
+  await expect(agent).toContainText("On. A new key ends the old one.");
+  await expect(agent.locator("code")).toHaveCount(0);
+  await agent.getByRole("button", { name: "Turn off" }).click();
+  await expect(agent.getByRole("button", { name: "Turn on" })).toBeVisible();
+  expect(await knock(key)).toBe(404);
+  expect(found).toEqual([]);
+});
+
 test.describe("installed", () => {
   test.use({ serviceWorkers: "allow" });
 

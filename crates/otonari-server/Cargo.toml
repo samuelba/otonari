@@ -19,6 +19,7 @@ getrandom.workspace = true
 otonari-core.workspace = true
 otonari-design.workspace = true
 otonari-engine.workspace = true
+otonari-mcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"

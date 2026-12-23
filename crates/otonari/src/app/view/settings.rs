@@ -72,6 +72,7 @@ impl App {
             self.this_computer(),
             self.appearance(),
             self.spotify_app(),
+            self.agent(),
             self.about()
         ]
         .spacing(gap::L)
@@ -133,7 +134,7 @@ impl App {
                 "Copy",
                 look,
                 look.text,
-                Some(set(Setting::Copy(REDIRECT)))
+                Some(set(Setting::Copy(REDIRECT.into())))
             )
         ]
         .align_y(Alignment::Center);

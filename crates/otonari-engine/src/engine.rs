@@ -12,8 +12,9 @@ use otonari_core::{DeviceId, Event, Output, OutputId, ProfileId, State};
 use otonari_sonos::monitor::{self, Changed, Timing, Update};
 use otonari_sonos::{Network, Speaker};
 use otonari_spotify::{Endpoints, Spotify, SpotifyError};
-use tokio::sync::{Notify, broadcast, mpsc};
+use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio::task::{AbortHandle, JoinHandle};
+use tokio::time::{Instant, timeout};
 
 use crate::limit::Limits;
 use crate::local::Local;
@@ -26,6 +27,8 @@ use crate::{EngineError, Settings, Store, connect, sonos};
 /// A client that falls further behind asks for a new snapshot.
 const BACKLOG: usize = 256;
 const PICTURE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Spotify may be slow, or not there.
+const LONGEST_LOOK: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -96,6 +99,8 @@ pub(crate) struct Shared {
     sleep_timers: Mutex<BTreeMap<OutputId, SleepTimer>>,
     /// Asks for news about Connect devices.
     pub look: Notify,
+    /// When the last finished look at them had started.
+    pub looked: watch::Sender<Option<Instant>>,
     /// Asks for news about Sonos rooms.
     changed: mpsc::UnboundedSender<Changed>,
 }
@@ -150,6 +155,7 @@ impl Engine {
             local: Local::new(config.local),
             sleep_timers: Mutex::default(),
             look: Notify::new(),
+            looked: watch::Sender::new(None),
         });
         shared.log_everybody_in();
         shared.publish_profiles();
@@ -177,6 +183,27 @@ impl Engine {
         let events = self.shared.events.subscribe();
         self.shared.look.notify_one();
         (state.snapshot(now_ms()), events)
+    }
+
+    /// Every event from now on.
+    pub fn events(&self) -> broadcast::Receiver<Event> {
+        self.shared.events.subscribe()
+    }
+
+    /// Waits a moment for the Connect devices. Nobody asks for them while there is no listener.
+    pub async fn find_devices(&self) {
+        let _listener = self.events();
+        let now = Instant::now();
+        self.shared.look.notify_one();
+        self.looked_since(now).await;
+    }
+
+    /// Waits until Spotify was asked about Connect devices after `time`, which happens after every
+    /// command for one. `false` when that takes too long.
+    pub async fn looked_since(&self, time: Instant) -> bool {
+        let mut looked = self.shared.looked.subscribe();
+        let is_new = looked.wait_for(|started| started.is_some_and(|started| started >= time));
+        matches!(timeout(LONGEST_LOOK, is_new).await, Ok(Ok(_)))
     }
 
     /// Stops playing on this computer, and tells the speakers that nobody listens any more. Otherwise they keep trying for minutes, which

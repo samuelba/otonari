@@ -379,10 +379,19 @@ async fn spotify(State(world): State<Shared>, request: Request) -> Response<Body
     } else {
         "Lullabies"
     };
+    let artist = format!("spotify:artist:{}", "r".repeat(22));
     let answer = match path.as_str() {
         "/me" => json!({"id": person}),
         "/me/playlists" => json!({"items": [{"uri": playlist, "name": title}]}),
         "/me/albums" => json!({"items": []}),
+        "/me/tracks" => json!({"items": [{"track": track('a')}], "next": "more"}),
+        "/search" => {
+            json!({"tracks": {"items": [track('a')]}, "albums": {"items": []},
+                "artists": {"items": [{"uri": artist, "name": "Artist"}]},
+                "playlists": {"items": [null, {"uri": playlist, "name": title}]}})
+        }
+        "/me/top/tracks" => json!({"items": [track('t')]}),
+        "/me/top/artists" => json!({"items": [{"uri": artist, "name": "Artist"}]}),
         "/me/player/recently-played" => json!({"items": [{"track": track('r')}]}),
         "/me/player/devices" if world.forbidden.contains(&person) => {
             return Response::builder().status(403).body(Body::empty()).unwrap();

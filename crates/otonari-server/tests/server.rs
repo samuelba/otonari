@@ -120,6 +120,7 @@ async fn nothing_private_is_told_without_the_password() {
         (Method::POST, "/api/ask"),
         (Method::POST, "/api/save"),
         (Method::POST, "/api/setup"),
+        (Method::POST, "/api/agent-key"),
         (Method::POST, "/api/sonos-accounts"),
         (Method::POST, "/api/spotify-login"),
         (Method::POST, "/api/logout"),
@@ -441,4 +442,91 @@ async fn health_needs_no_name() {
     let url = format!("http://{}/api/health", site.address);
     let answer = site.client.get(url).send().await.unwrap();
     assert_eq!(answer.text().await.unwrap(), "ok");
+}
+
+/// As an agent asks: without a cookie, and not from a page.
+async fn ask_as_agent(
+    site: &Site,
+    key: &str,
+    change: fn(RequestBuilder) -> RequestBuilder,
+) -> Response {
+    let url = format!("http://{}/mcp", site.address);
+    let request = site.client.post(url);
+    let request = request
+        .header(HOST, PUBLIC.trim_start_matches("https://"))
+        .header("accept", "application/json, text/event-stream")
+        .header("authorization", format!("Bearer {key}"))
+        .json(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "list_people", "arguments": {}},
+        }));
+    change(request).send().await.unwrap()
+}
+
+#[tokio::test]
+async fn an_agent_gets_in_with_its_key_until_that_is_taken_back() {
+    let site = Site::new(PUBLIC, false).await;
+    let session = site.session().await;
+    let is_off = ask_as_agent(&site, "", |request| request).await;
+    assert_eq!(is_off.status(), StatusCode::NOT_FOUND);
+    let setup: Value = site.get(&session, "/api/setup").await.json().await.unwrap();
+    assert_eq!(setup["agent_address"], "https://otonari.example.com/mcp");
+    assert_eq!(setup["has_agent"], false);
+
+    let (status, answer) = site.post(&session, "/api/agent-key", json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let key = answer["key"].as_str().unwrap().to_owned();
+    let setup: Value = site.get(&session, "/api/setup").await.json().await.unwrap();
+    assert_eq!(setup["has_agent"], true);
+    assert!(!setup.to_string().contains(&key));
+
+    site.engine.add_person("Sam").unwrap();
+    let answer = ask_as_agent(&site, &key, |request| request).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    let answer: Value = answer.json().await.unwrap();
+    let people = &answer["result"]["structuredContent"]["people"];
+    assert_eq!(people[0]["name"], "Sam", "{answer}");
+
+    let (_, answer) = site.post(&session, "/api/agent-key", json!({})).await;
+    let new = answer["key"].as_str().unwrap();
+    let old = ask_as_agent(&site, &key, |request| request).await;
+    assert_eq!(old.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(old.headers()["www-authenticate"], "Bearer");
+    let answer = ask_as_agent(&site, new, |request| request).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+
+    let stop = json!({"change": "stop_agent"});
+    let (status, _) = site.post(&session, "/api/setup", stop).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let stopped = ask_as_agent(&site, new, |request| request).await;
+    assert_eq!(stopped.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_key_and_the_password_open_different_doors() {
+    let site = Site::new(PUBLIC, false).await;
+    let session = site.session().await;
+    let (_, answer) = site.post(&session, "/api/agent-key", json!({})).await;
+    let key = answer["key"].as_str().unwrap();
+
+    let with_cookie = site.request(Method::POST, "/mcp").header(COOKIE, &session);
+    let with_cookie = with_cookie.json(&json!({})).send().await.unwrap();
+    assert_eq!(with_cookie.status(), StatusCode::UNAUTHORIZED);
+    let settings = site.request(Method::GET, "/api/setup").bearer_auth(key);
+    let settings = settings.header(COOKIE, format!("__Host-otonari={key}"));
+    assert_eq!(
+        settings.send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    let elsewhere = |request: RequestBuilder| request.header(ORIGIN, "https://evil.example");
+    let elsewhere = ask_as_agent(&site, key, elsewhere).await;
+    assert_eq!(elsewhere.status(), StatusCode::FORBIDDEN);
+    let long = |request: RequestBuilder| request.body(vec![b' '; 300 * 1024]);
+    let long = ask_as_agent(&site, key, long).await;
+    assert_eq!(long.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let discovery = site
+        .get("", "/.well-known/oauth-protected-resource/mcp")
+        .await;
+    assert_eq!(discovery.status(), StatusCode::NOT_FOUND);
 }

@@ -3,6 +3,7 @@ use otonari_design::Scheme;
 
 use super::super::prefs::Prefs;
 use super::super::preview::{demo, uri};
+use super::super::settings::Setting;
 use super::*;
 use crate::link::Link;
 
@@ -271,10 +272,44 @@ async fn looking_only_remembers_nothing() {
         (Link::only_looking(engine.clone()), false),
         (Link::new(engine), true),
     ] {
-        let mut app = App::new(link, Prefs::default(), Some(path.clone()));
+        let mut app = App::new(link, Prefs::default(), Some(folder.path().to_owned()));
         let _ = app.update(Message::Choose(room("RINCON_1")));
         assert_eq!(path.exists(), is_kept);
     }
+}
+
+#[tokio::test]
+async fn agents_get_in_while_that_is_turned_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let settings = r#"{"sonos": {"speakers": ["127.0.0.1:9"]}}"#;
+    std::fs::write(folder.path().join("settings.json"), settings).unwrap();
+    let store = otonari_engine::Store::open(folder.path()).unwrap();
+    let engine = otonari_engine::Engine::start(otonari_engine::Config::new(store)).unwrap();
+    let (path, door) = (folder.path().join(PREFS), folder.path().join("mcp.sock"));
+    let start = |link| App::new(link, Prefs::load(&path), Some(folder.path().to_owned()));
+    let turn = |app: &mut App, on| {
+        let _ = app.update(Message::Set(Setting::Agent(on)));
+    };
+    let mut app = start(Link::new(engine.clone()));
+    assert!(!door.exists(), "it is off at first");
+    turn(&mut app, true);
+    assert!(door.exists() && app.toast.is_none());
+    drop(app);
+    assert!(!door.exists());
+
+    let mut looking = start(Link::only_looking(engine.clone()));
+    assert!(!door.exists() && looking.toast.is_none());
+    turn(&mut looking, true);
+    assert!(!door.exists() && looking.toast.is_some());
+
+    let mut app = start(Link::new(engine.clone()));
+    assert!(door.exists(), "it was left on");
+    turn(&mut app, false);
+    assert!(!door.exists() && !Prefs::load(&path).agent);
+
+    std::fs::write(&door, "not a socket").unwrap();
+    turn(&mut app, true);
+    assert!(app.toast.is_some() && !Prefs::load(&path).agent);
 }
 
 #[test]

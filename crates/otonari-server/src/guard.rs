@@ -13,9 +13,9 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 
-use crate::Server;
 use crate::api::ApiError;
 use crate::sessions::LASTS;
+use crate::{Server, agent};
 
 const FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 /// For health checks, which know no address and no password.
@@ -64,8 +64,12 @@ fn check(server: &Server, request: &Request) -> Result<Option<Token>, ApiError> 
         return Err(ApiError(StatusCode::MISDIRECTED_REQUEST, error));
     }
     let only_reads = matches!(*request.method(), Method::GET | Method::HEAD);
-    let is_ours = get(ORIGIN) == Some(server.public.origin().as_str());
-    if !is_ours && (!only_reads || headers.contains_key(UPGRADE)) {
+    let origin = get(ORIGIN);
+    // An agent is no browser. It has a key instead, which no website can send for it.
+    let is_agent = path == agent::PATH;
+    let is_ours = origin == Some(server.public.origin().as_str())
+        || (is_agent && !headers.contains_key(ORIGIN));
+    if !is_ours && (is_agent || !only_reads || headers.contains_key(UPGRADE)) {
         let error = "This request came from another website".to_owned();
         return Err(ApiError(StatusCode::FORBIDDEN, error));
     }

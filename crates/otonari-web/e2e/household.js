@@ -138,6 +138,8 @@ export async function household(page, { first = snapshot(), setup = {}, refuse }
             client_id: "0123456789abcdef0123456789abcdef",
             redirect: "https://otonari.example.com/auth/spotify/callback",
             can_log_in: true,
+            agent_address: "https://otonari.example.com/mcp",
+            has_agent: false,
             linked: [[3, "alex"]],
             ...setup,
           });

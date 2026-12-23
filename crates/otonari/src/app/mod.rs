@@ -12,7 +12,7 @@ mod widget;
 #[cfg(test)]
 mod preview;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use iced::keyboard;
@@ -25,6 +25,7 @@ use otonari_core::{
 use otonari_design::Scheme;
 use tokio::sync::watch;
 
+use crate::desktop::agent::{self, Door};
 use crate::desktop::mpris::{Control, Shown};
 use crate::desktop::{appearance, mpris};
 use crate::link::Link;
@@ -33,15 +34,22 @@ use prefs::Prefs;
 use settings::{Setting, Setup};
 use style::Look;
 
+const PREFS: &str = "window.json";
 const SEARCH: &str = "search";
 const CONTENT: &str = "content";
 const MIN_SIZE: Size = Size::new(360.0, 560.0);
 
-pub fn run(link: Link, prefs: PathBuf) -> iced::Result {
-    let loaded = Prefs::load(&prefs);
+/// `folder` has the settings, and what the window remembers.
+pub fn run(link: Link, folder: &Path) -> iced::Result {
+    let folder = folder.to_owned();
+    let loaded = Prefs::load(&folder.join(PREFS));
     let size = Size::new(loaded.width, loaded.height).max(MIN_SIZE);
     let boot = move || {
-        let app = App::new(link.clone(), Prefs::load(&prefs), Some(prefs.clone()));
+        let app = App::new(
+            link.clone(),
+            Prefs::load(&folder.join(PREFS)),
+            Some(folder.clone()),
+        );
         let start = app.start();
         (app, start)
     };
@@ -151,7 +159,8 @@ struct Toast {
 pub struct App {
     link: Link,
     prefs: Prefs,
-    path: Option<PathBuf>,
+    /// Previews have none.
+    folder: Option<PathBuf>,
     system: Option<Scheme>,
     look: Look,
     theme: Theme,
@@ -177,6 +186,8 @@ pub struct App {
     heart: Option<(ProfileId, MediaUri, bool)>,
     expanded: Option<OutputId>,
     setup: Setup,
+    /// Open while AI agents get in.
+    door: Option<Door>,
     toast: Option<Toast>,
     shown: watch::Sender<Shown>,
 }
@@ -223,15 +234,19 @@ pub fn now_ms() -> u64 {
 }
 
 impl App {
-    fn new(link: Link, prefs: Prefs, path: Option<PathBuf>) -> Self {
+    fn new(link: Link, prefs: Prefs, folder: Option<PathBuf>) -> Self {
         let look = Look::of(prefs.appearance.scheme(None));
         let mut setup = Setup::new(&link.settings());
         setup.open &= !prefs.welcomed;
-        Self {
+        if let Some(folder) = &folder {
+            setup.agent_command = agent::command(folder);
+        }
+        let lets_agents_in = prefs.agent && link.can_change();
+        let mut app = Self {
             size: Size::new(prefs.width, prefs.height),
             link,
             prefs,
-            path,
+            folder,
             system: None,
             look,
             theme: look.theme(),
@@ -252,9 +267,14 @@ impl App {
             heart: None,
             expanded: None,
             setup,
+            door: None,
             toast: None,
             shown: watch::Sender::new(Shown::default()),
+        };
+        if let Err(error) = app.let_agents_in(lets_agents_in) {
+            app.say(error);
         }
+        app
     }
 
     fn start(&self) -> Task<Message> {

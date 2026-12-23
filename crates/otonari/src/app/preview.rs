@@ -495,3 +495,26 @@ fn this_computer_asks_for_what_is_missing() {
         assert_eq!(messages.len(), usize::from(shows.is_some()), "{name}");
     }
 }
+
+#[tokio::test]
+async fn the_way_in_for_agents_draws() {
+    let folder = tempfile::tempdir().unwrap();
+    let settings = r#"{"sonos": {"speakers": ["127.0.0.1:9"]}}"#;
+    std::fs::write(folder.path().join("settings.json"), settings).unwrap();
+    let store = otonari_engine::Store::open(folder.path()).unwrap();
+    let engine = otonari_engine::Engine::start(otonari_engine::Config::new(store)).unwrap();
+    for (size, name) in [
+        (Size::new(900.0, 2600.0), "agent"),
+        (Size::new(400.0, 3400.0), "agent-phone"),
+    ] {
+        let mut app = on(Page::Settings, Scheme::Dark, size);
+        app.setup.agent_command = "claude mcp add --scope user otonari -- otonari mcp".into();
+        draw(&mut app, &format!("{name}-off"), None);
+        app.door = Some(
+            Link::new(engine.clone())
+                .let_agents_in(folder.path())
+                .unwrap(),
+        );
+        draw(&mut app, &format!("{name}-on"), None);
+    }
+}
