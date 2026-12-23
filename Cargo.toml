@@ -13,9 +13,14 @@ authors = ["Samuel Bachmann <samuel.bachmann@gmail.com>"]
 [workspace.dependencies]
 otonari-core = { path = "crates/otonari-core" }
 otonari-design = { path = "crates/otonari-design" }
+otonari-sonos = { path = "crates/otonari-sonos" }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+reqwest = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+tracing = "0.1"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -29,6 +34,8 @@ must_use_candidate = "allow"
 similar_names = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
+assert_is_empty = "allow"
+manual_assert_eq = "allow"
 
 [profile.release]
 lto = "thin"

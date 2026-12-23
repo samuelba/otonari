@@ -28,3 +28,20 @@ after queueing and stops if it is not the expected one.
 `/status/accounts` lists nothing on this firmware. Sonos favorites (`FV:2`) carry the token of the
 account that saved them, so Otonari collects tokens there and asks whose each one is. The `sn` in a
 favorite can be out of date. The one Sonos stores after queueing is right.
+
+## Changing the queue safely
+
+The Sonos app and Otonari can change the same queue at the same moment. The queue has a version,
+`UpdateID`, which every change raises by one, no matter how many tracks it adds. `Browse` reports it.
+A change that names an outdated version is refused with error 1028 and does nothing. `0` skips the
+check, so Otonari never sends it.
+
+`AddMultipleURIsToQueue` takes the same check and accepts a token per track. It accepted 16 items and
+refused 50 with error 402. Each track takes the speaker about 80 ms, so Otonari starts to play after
+the first item and adds the rest meanwhile.
+
+## Events
+
+Speakers send their state right after `SUBSCRIBE`. `AVTransport` events do not include the position,
+so Otonari asks for it. A speaker that cannot reach Otonari, for example because of a firewall, is
+polled instead.

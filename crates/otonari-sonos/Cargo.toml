@@ -10,10 +10,15 @@ authors.workspace = true
 publish = false
 
 [dependencies]
+axum.workspace = true
+getrandom = "0.4"
 otonari-core.workspace = true
+reqwest.workspace = true
 roxmltree = "0.21"
 serde.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -1,6 +1,6 @@
 //! Which rooms there are and how they are grouped.
 
-use std::net::IpAddr;
+use std::net::SocketAddr;
 
 use otonari_core::DeviceId;
 
@@ -11,7 +11,7 @@ use crate::xml::{find, parse, text};
 pub struct Room {
     pub uuid: DeviceId,
     pub name: String,
-    pub address: IpAddr,
+    pub address: SocketAddr,
     /// The room that leads the group. Its own `uuid` when it leads or plays alone.
     pub coordinator: DeviceId,
 }
@@ -45,12 +45,12 @@ pub fn parse_groups(message: &str) -> Result<Vec<Room>, ParseError> {
         .collect())
 }
 
-/// The address in `http://<ip>:1400/…`. Names are refused: a speaker always gives its IP, and
+/// The address in `http://<ip>:<port>/…`. Names are refused: a speaker always gives its IP, and
 /// Otonari sends commands there.
-fn address(location: &str) -> Option<IpAddr> {
+fn address(location: &str) -> Option<SocketAddr> {
     location
         .strip_prefix("http://")?
-        .split_once(":1400/")?
+        .split_once('/')?
         .0
         .parse()
         .ok()
@@ -100,7 +100,10 @@ mod tests {
                 ("Attic", "RINCON_C")
             ]
         );
-        assert_eq!(rooms[1].address, "192.0.2.2".parse::<IpAddr>().unwrap());
+        assert_eq!(
+            rooms[1].address,
+            "192.0.2.2:1400".parse::<SocketAddr>().unwrap()
+        );
     }
 
     #[test]
