@@ -161,8 +161,12 @@ ol {
   color: var(--text);
 }
 
-.icon.on {
-  color: var(--accent-text);
+/* The disc is smaller than what a finger can hit. */
+.icon.on,
+.icon.on:hover {
+  padding: 4px;
+  background: var(--accent) content-box;
+  color: var(--on-accent);
 }
 
 .icon.saved {

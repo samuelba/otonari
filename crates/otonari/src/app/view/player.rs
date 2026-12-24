@@ -168,7 +168,6 @@ impl App {
         let playback = &room.playback;
         let is_playing = playback.status.is_on();
         let act = |action| Some(Message::Do(room.id.clone(), action));
-        let on = |is_on: bool| if is_on { look.accent_text } else { look.muted };
         let (icon, label, repeat) = match playback.repeat {
             Repeat::Off => (Icon::Repeat, "Repeat", Repeat::All),
             Repeat::All => (Icon::Repeat, "Repeat this song", Repeat::One),
@@ -178,12 +177,12 @@ impl App {
             shuffle: !playback.shuffle,
         };
         row![
-            widget::icon_button(
+            widget::icon_switch(
                 Icon::Shuffle,
                 "Shuffle",
+                playback.shuffle,
                 look,
-                on(playback.shuffle),
-                act(shuffle)
+                Message::Do(room.id.clone(), shuffle)
             ),
             widget::icon_button(
                 Icon::Previous,
@@ -194,12 +193,12 @@ impl App {
             ),
             widget::play_button(is_playing, side, look, Some(Message::PlayPause)),
             widget::icon_button(Icon::Next, "Next", look, look.text, act(Action::Next)),
-            widget::icon_button(
+            widget::icon_switch(
                 icon,
                 label,
+                playback.repeat != Repeat::Off,
                 look,
-                on(playback.repeat != Repeat::Off),
-                act(Action::SetRepeat { repeat })
+                Message::Do(room.id.clone(), Action::SetRepeat { repeat })
             )
         ]
         .spacing(gap::S)

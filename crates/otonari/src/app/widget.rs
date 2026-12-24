@@ -161,12 +161,39 @@ pub fn icon_button<'a, M: Clone + 'a>(
     } else {
         look.muted.scale_alpha(0.4)
     };
+    let ghost = move |status| look.ghost(status, false, radius::PILL);
+    round(icon, label, look, color, on_press, ghost)
+}
+
+/// An icon that is filled while what it stands for is on.
+pub fn icon_switch<'a, M: Clone + 'a>(
+    icon: Icon,
+    label: impl IntoFragment<'a>,
+    is_on: bool,
+    look: Look,
+    on_press: M,
+) -> Element<'a, M> {
+    if !is_on {
+        return icon_button(icon, label, look, look.muted, Some(on_press));
+    }
+    let filled = move |status| Look::filled(status, look.accent, look.on_accent);
+    round(icon, label, look, look.on_accent, Some(on_press), filled)
+}
+
+fn round<'a, M: Clone + 'a>(
+    icon: Icon,
+    label: impl IntoFragment<'a>,
+    look: Look,
+    color: Color,
+    on_press: Option<M>,
+    style: impl Fn(button::Status) -> button::Style + 'a,
+) -> Element<'a, M> {
     let control = button(container(glyph(icon, GLYPH, color)).center(Length::Fill))
         .width(CONTROL)
         .height(CONTROL)
         .padding(0)
         .on_press_maybe(on_press)
-        .style(move |_, status| look.ghost(status, false, radius::PILL));
+        .style(move |_, status| style(status));
     hint(control, label, look)
 }
 
