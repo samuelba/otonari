@@ -64,6 +64,7 @@ async fn answer(spotify: &Spotify, query: &Query) -> Result<Answer, SpotifyError
             order: None,
         }),
         Query::Mood { mood, offset } => Answer::Entries(spotify.mood(*mood, *offset).await?),
+        Query::Station { of } => Answer::Tracks(whole(spotify.station(of).await?)),
         Query::Tracks { of, offset } => Answer::Tracks(spotify.tracks(of, *offset).await?),
         Query::ArtistAlbums { artist, offset } => {
             Answer::Entries(spotify.artist_albums(artist, *offset).await?)

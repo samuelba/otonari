@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use iced::widget::{Column, Row, button, column, container, row, space, text, text_input};
 use iced::{Alignment, Length};
 use otonari_core::client::{List, MOODS, Made, PERIODS, Shelf, Subject};
-use otonari_core::{Action, Entry, Item, MediaKind, OutputId, PlayMode};
+use otonari_core::{Action, Entry, Item, MediaKind, OutputId, Period, PlayMode};
 use otonari_design::{radius, space as gap};
 
 use super::super::icon::Icon;
@@ -38,7 +38,9 @@ impl App {
                 page = page.push(section);
             }
             if shelf == Shelf::Recent {
-                page = page.push(self.top_mixes()).push(self.moods());
+                let mixes = self.made_section("Top mixes", &self.mixes());
+                let stations = self.made_section("Stations", &self.stations());
+                page = page.push(self.moods()).push(mixes).push(stations);
             }
         }
         page.into()
@@ -53,11 +55,16 @@ impl App {
         PERIODS.into_iter().filter_map(mix).collect()
     }
 
-    fn top_mixes(&self) -> Option<View<'_>> {
-        let mixes = self.mixes();
-        let tiles = self.made_tiles(&mixes);
-        let content = column![widget::heading("Top mixes", self.look), tiles].spacing(gap::M);
-        (!mixes.is_empty()).then(|| content.into())
+    /// For the songs played the most.
+    pub(in super::super) fn stations(&self) -> Vec<Made> {
+        let songs = self.shelf(&Shelf::Mix(Period::default()));
+        songs.map(Made::stations).unwrap_or_default()
+    }
+
+    fn made_section(&self, name: &'static str, all: &[Made]) -> Option<View<'_>> {
+        let tiles = self.made_tiles(all);
+        let content = column![widget::heading(name, self.look), tiles].spacing(gap::M);
+        (!all.is_empty()).then(|| content.into())
     }
 
     fn moods(&self) -> View<'_> {
@@ -347,7 +354,7 @@ impl App {
         .into()
     }
 
-    /// A mix with its songs, or a mood with its playlists.
+    /// A mix or a station with its songs, or a mood with its playlists.
     pub(super) fn made<'a>(&'a self, made: &'a Made) -> View<'a> {
         let look = self.look;
         let list = self.shelf(&made.shelf);
@@ -367,7 +374,7 @@ impl App {
         let head = Head {
             kind: made.kind,
             title: &made.title,
-            subtitle: made.subtitle,
+            subtitle: &made.subtitle,
             cover: (!is_mood).then(|| self.head_cover(self.art_of(made).as_ref(), false)),
             actions: row![actions].into(),
         };

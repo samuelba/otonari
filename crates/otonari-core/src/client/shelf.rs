@@ -28,6 +28,8 @@ pub enum Shelf {
     TopArtists,
     /// Playlists for a mood.
     Mood(Mood),
+    /// Songs that go with a song or an artist.
+    Station(MediaUri),
     Liked,
     Albums,
     Playlists,
@@ -50,6 +52,7 @@ impl Shelf {
             Self::Recent => Query::RecentTracks,
             Self::Mix(period) => Query::TopTracks { period },
             Self::Mood(mood) => Query::Mood { mood, offset },
+            Self::Station(of) => Query::Station { of },
             Self::TopArtists => Query::TopArtists,
             Self::Liked => Query::LikedTracks { offset },
             Self::Albums => Query::SavedAlbums { offset },
@@ -209,6 +212,15 @@ pub struct Shelves(BTreeMap<(ProfileId, Shelf), List>);
 impl Shelves {
     pub fn get(&self, profile: Option<&ProfileId>, shelf: &Shelf) -> Option<&List> {
         self.0.get(&(profile?.clone(), shelf.clone()))
+    }
+
+    /// What is known to play from the whole of `shelf`, and where the rest of it starts.
+    pub fn known(&self, profile: &ProfileId, shelf: &Shelf) -> (Vec<MediaUri>, Option<u32>) {
+        let list = self.get(Some(profile), shelf);
+        match list.filter(|list| !list.tracks.is_empty()) {
+            Some(list) => (list.from(shelf, 0).0, list.next),
+            None => (Vec::new(), Some(0)),
+        }
     }
 
     /// Whether `shelf` has to be loaded now. Notes that it is.
@@ -493,6 +505,18 @@ mod tests {
             assert!(!shelves.open(&sam, &shelf, FRESH_MS - 1));
             shelves.outdated(&sam, &shelf);
         }
+    }
+
+    #[test]
+    fn a_shelf_plays_before_it_was_opened() {
+        let sam: ProfileId = "sam".parse().unwrap();
+        let mut shelves = Shelves::default();
+        let station = Shelf::Station(song(1));
+        assert_eq!(shelves.known(&sam, &station), (Vec::new(), Some(0)));
+        shelves.open(&sam, &station, 0);
+        assert_eq!(shelves.known(&sam, &station), (Vec::new(), Some(0)));
+        shelves.loaded(&sam, &station, 0, Ok(page(1, Some(1))), 0);
+        assert_eq!(shelves.known(&sam, &station).1, Some(1));
     }
 
     #[test]

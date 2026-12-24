@@ -26,6 +26,8 @@ pub enum SpotifyError {
     /// Its own playlists, and those that are private to somebody else.
     #[error("Spotify does not show apps what is in this playlist. It may still play")]
     Hidden,
+    #[error("no station can be made for this, because too few playlists go with it")]
+    NoStation,
     #[error("choose at most {0} songs at once")]
     TooMany(usize),
     /// Trying again would add the first ones twice.

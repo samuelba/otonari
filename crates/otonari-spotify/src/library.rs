@@ -16,7 +16,7 @@ use crate::{Spotify, SpotifyError};
 pub(crate) const SEARCH_LIMIT: u32 = 10;
 const ARTIST_ALBUMS_LIMIT: u32 = 10;
 const LIMIT: u32 = 50;
-const PLAYLIST_LIMIT: u32 = 100;
+pub(crate) const PLAYLIST_LIMIT: u32 = 100;
 const LIBRARY_BATCH: usize = 40;
 const PLAYLIST_BATCH: usize = 100;
 /// More would take too much of the allowance.
@@ -284,7 +284,12 @@ impl Spotify {
         is_allowed.then_some(rights.snapshot_id)
     }
 
-    async fn list(&self, path: &str, limit: u32, offset: u32) -> Result<Paging, SpotifyError> {
+    pub(crate) async fn list(
+        &self,
+        path: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Paging, SpotifyError> {
         let call = Call::get(path)
             .query("limit", limit)
             .query("offset", offset);

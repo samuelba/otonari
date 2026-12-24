@@ -97,6 +97,7 @@ const answers = {
     offset
       ? page("entries", [playlists[0], { ...playlists[1], uri: uri("playlist", 50), title: "The Last One" }])
       : page("entries", playlists, 10),
+  station: ({ of }) => page("tracks", [songs.find(({ uri }) => uri === of) ?? songs[0], ...songs.slice(3)]),
   recent_tracks: () => page("tracks", songs),
   top_tracks: () => page("tracks", songs),
   liked_tracks: ({ offset }) =>

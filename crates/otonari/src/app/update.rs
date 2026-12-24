@@ -216,7 +216,7 @@ impl App {
     }
 
     /// The lists the current page shows.
-    fn shelves_on(&self) -> Vec<Shelf> {
+    pub(super) fn shelves_on(&self) -> Vec<Shelf> {
         let mut shelves = match &self.page {
             Page::Home => {
                 let mixes = PERIODS.map(Shelf::Mix).into_iter();
@@ -614,18 +614,18 @@ impl App {
                 urls.extend(entries.map(|entry| (entry.art_url.as_ref(), Card)));
             }
         }
-        let mixes = self.mixes();
-        let made = match &self.page {
-            Page::Made(made) => self.art_of(made),
-            _ => None,
+        let made: Vec<_> = match &self.page {
+            Page::Home => self.mixes().into_iter().chain(self.stations()).collect(),
+            Page::Made(made) => vec![made.clone()],
+            _ => Vec::new(),
         };
+        let made: Vec<_> = made.iter().map(|made| self.art_of(made)).collect();
+        urls.extend(made.iter().map(|url| (url.as_ref(), Card)));
         match (&self.page, &self.search.results) {
             (Page::Playing, _) => {
                 urls.push((self.item().and_then(|item| item.art_url.as_ref()), Full));
             }
             (Page::Open(entry), _) => urls.push((entry.art_url.as_ref(), Card)),
-            (Page::Made(_), _) => urls.push((made.as_ref(), Card)),
-            (Page::Home, _) => urls.extend(mixes.iter().map(|mix| (mix.art_url.as_ref(), Card))),
             (Page::Search, Some(found)) => {
                 urls.extend(found.tracks.iter().map(|item| (item.art_url.as_ref(), Row)));
                 let entries = [&found.albums, &found.artists, &found.playlists];

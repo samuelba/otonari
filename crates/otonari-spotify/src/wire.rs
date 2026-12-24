@@ -83,6 +83,11 @@ pub struct Track {
 }
 
 impl Track {
+    /// The one who is named first.
+    pub fn artist(&self) -> &str {
+        self.artists.first().map_or("", |artist| &artist.name)
+    }
+
     pub fn item(self) -> Item {
         let album = self.album.or(self.show).unwrap_or_default();
         Item {
@@ -110,9 +115,12 @@ pub struct Row {
 }
 
 impl Row {
+    pub fn content(self) -> Option<Track> {
+        serde_json::from_value(self.item.or(self.track)?).ok()
+    }
+
     pub fn playable(self) -> Option<Item> {
-        let track = self.item.or(self.track)?;
-        serde_json::from_value::<Track>(track).ok()?.playable()
+        self.content()?.playable()
     }
 }
 

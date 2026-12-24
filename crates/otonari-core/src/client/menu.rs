@@ -46,6 +46,8 @@ pub enum Choice {
     Play(PlayMode),
     Save,
     Unsave,
+    /// Shows songs that go with it.
+    Station,
     /// Chooses a playlist to add it to.
     AddTo,
     /// Makes a playlist with the same songs.
@@ -67,6 +69,7 @@ impl Choice {
             (Self::Save, _) => "Save to your library",
             (Self::Unsave, MediaKind::Track) => "Remove from liked songs",
             (Self::Unsave, _) => "Remove from your library",
+            (Self::Station, _) => "Show its station",
             (Self::AddTo, MediaKind::Track | MediaKind::Episode) => "Add to a playlist…",
             (Self::AddTo, _) => "Add its songs to a playlist…",
             (Self::CopyIt, MediaKind::Playlist) => "Save a copy",
@@ -146,7 +149,9 @@ impl Menu {
             };
             choices.push((choice, self.saved.is_some()));
         }
+        let has_station = matches!(kind, MediaKind::Track | MediaKind::Artist);
         let more = [
+            (Choice::Station, has_station),
             (Choice::CopyIt, is_list),
             (Choice::AddTo, is_list || is_song),
             (Choice::TakeOut, self.subject.within.is_some()),
@@ -292,8 +297,9 @@ mod tests {
     }
 
     #[test]
-    fn an_artist_can_only_be_shared() {
-        assert_eq!(menu("artist", false).choices(), [(Choice::Share, true)]);
+    fn an_artist_has_a_station_and_a_link() {
+        let expected = [(Choice::Station, true), (Choice::Share, true)];
+        assert_eq!(menu("artist", false).choices(), expected);
     }
 
     #[test]

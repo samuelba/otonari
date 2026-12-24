@@ -47,6 +47,7 @@ icons! {
     PlayNext => "list-start",
     PlayLast => "list-end",
     AddTo => "list-plus",
+    Station => "radio",
     Rename => "pencil",
     More => "ellipsis",
     Grip => "grip-vertical",

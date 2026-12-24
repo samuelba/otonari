@@ -51,6 +51,7 @@ icons! {
     PlayNext => "list-start",
     PlayLast => "list-end",
     AddTo => "list-plus",
+    Station => "radio",
     More => "ellipsis",
     Rename => "pencil",
     Remove => "x",

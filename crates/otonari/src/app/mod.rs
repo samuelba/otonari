@@ -89,7 +89,7 @@ pub enum Page {
     Library(Shelf),
     /// An album, a playlist or an artist.
     Open(Entry),
-    /// A mix or a mood.
+    /// A mix, a mood or a station.
     Made(Made),
     Rooms,
     Queue,

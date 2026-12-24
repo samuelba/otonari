@@ -1,7 +1,7 @@
-//! Pages that Otonari puts together: Spotify keeps its mixes and moods away from apps.
+//! Pages that Otonari puts together: Spotify keeps its mixes, stations and moods away from apps.
 
 use super::{List, Shelf};
-use crate::{Edit, MediaList, Mood, Period, PlaylistName};
+use crate::{Edit, Item, MediaKind, MediaList, MediaUri, Mood, Period, PlaylistName};
 
 /// In the order to show them.
 pub const PERIODS: [Period; 3] = [Period::Weeks, Period::Months, Period::Year];
@@ -35,13 +35,15 @@ impl Mood {
     }
 }
 
+const STATIONS: usize = 6;
+
 /// How a page looks that is no album, playlist or artist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Made {
     pub shelf: Shelf,
     pub kind: &'static str,
     pub title: String,
-    pub subtitle: &'static str,
+    pub subtitle: String,
     pub art_url: Option<String>,
 }
 
@@ -58,7 +60,7 @@ impl Made {
             shelf: Shelf::Mix(period),
             kind: "Top mix",
             title: title.into(),
-            subtitle: "What you played most",
+            subtitle: "What you played most".into(),
             art_url: list.and_then(|list| cover(list, place)),
         }
     }
@@ -68,19 +70,65 @@ impl Made {
             shelf: Shelf::Mood(mood),
             kind: "Mood",
             title: mood.name().into(),
-            subtitle: "Playlists by Spotify and by other people",
+            subtitle: "Playlists by Spotify and by other people".into(),
             art_url: None,
         }
+    }
+
+    /// Songs that go with `of`, a song or an artist.
+    pub fn station(of: MediaUri, title: String, subtitle: String, art_url: Option<String>) -> Self {
+        Self {
+            shelf: Shelf::Station(of),
+            kind: "Station, from the playlists of other people",
+            title,
+            subtitle,
+            art_url,
+        }
+    }
+
+    /// Stations for the first songs of `list`, each by somebody else.
+    pub fn stations(list: &List) -> Vec<Self> {
+        let mut songs: Vec<&Item> = Vec::new();
+        for item in list.tracks.iter().filter(|item| has_station(item)) {
+            let is_new = songs.iter().all(|song| lead(song) != lead(item));
+            if is_new && songs.len() < STATIONS {
+                songs.push(item);
+            }
+        }
+        let station = |item: &Item| {
+            let (title, artist) = (item.title.clone(), item.artist.clone());
+            Some(Self::station(
+                item.uri.clone()?,
+                title,
+                artist,
+                item.art_url.clone(),
+            ))
+        };
+        songs.into_iter().filter_map(station).collect()
     }
 
     /// Makes a playlist with the songs of `list`. `None` while there are none.
     pub fn keep(&self, list: &List) -> Option<Edit> {
         let (media, _) = list.from(&self.shelf, 0);
+        let kind = match self.shelf {
+            Shelf::Station(_) => "Station",
+            _ => self.kind,
+        };
         Some(Edit::Create {
-            name: PlaylistName::from_title(&format!("{}: {}", self.kind, self.title))?,
+            name: PlaylistName::from_title(&format!("{kind}: {}", self.title))?,
             media: MediaList::try_from(media).ok()?,
         })
     }
+}
+
+/// The artist who is named first.
+fn lead(item: &Item) -> &str {
+    item.artist.split(", ").next().unwrap_or_default()
+}
+
+fn has_station(item: &Item) -> bool {
+    let kind = item.uri.as_ref().map(MediaUri::kind);
+    kind == Some(MediaKind::Track)
 }
 
 /// The cover at `place` among the different ones of `list`, or the last one.
@@ -126,6 +174,23 @@ mod tests {
         assert_eq!(covers(&list("ab")), ["a", "b", "b"]);
         assert_eq!(covers(&list("")), ["", "", ""]);
         assert_eq!(Made::mix(Period::Year, None).art_url, None);
+    }
+
+    #[test]
+    fn stations_start_from_songs_by_different_people() {
+        let mut list = list("abcdefghi");
+        for (item, artist) in list.tracks.iter_mut().zip("aabcdefgh".chars()) {
+            item.artist = artist.into();
+        }
+        list.tracks[1].artist = "a, z".into();
+        let stations = Made::stations(&list);
+        let artists: String = stations.iter().map(|made| &*made.subtitle).collect();
+        assert_eq!(artists, "abcdef");
+        assert_eq!(stations[1].art_url.as_deref(), Some("c"));
+        let Some(Edit::Create { name, .. }) = stations[0].keep(&list) else {
+            panic!("it has songs");
+        };
+        assert_eq!(name.as_str(), "Station: Rain");
     }
 
     #[test]

@@ -29,6 +29,45 @@ test("a mix is opened, played and kept as a playlist", async ({ page }) => {
   await expect.poll(plays).toEqual([media]);
 });
 
+test("a song leads to its station", async ({ page }) => {
+  await household(page);
+  const queries = asked(page);
+  await page.goto("/library/liked");
+  await page.getByRole("main").getByText("Slow Tram Home").first().click({ button: "right" });
+  await page.getByRole("dialog").getByRole("button", { name: "Show its station" }).click();
+  await expect(page.getByRole("heading", { name: "Slow Tram Home" })).toBeVisible();
+  await expect(page.getByRole("main").getByText("Rain on the Awning")).toBeVisible();
+  expect(queries).toContainEqual({ ask: "station", of: songs[1].uri });
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page).toHaveURL(/liked$/);
+});
+
+test("a station plays without being opened", async ({ page }) => {
+  const { sent } = await household(page);
+  await page.goto("/");
+  await page.getByRole("complementary", { name: "Rooms" }).getByRole("button", { name: /Study/ }).first().click();
+  const tile = page.locator("section", { hasText: "Stations" }).locator(".tile", { hasText: "Slow Tram Home" });
+  await tile.hover();
+  await tile.getByRole("button", { name: "Play" }).click();
+  await expect(page.getByText("Looking for songs…")).toBeVisible();
+  const plays = () => sent.filter(({ body }) => body?.action?.type === "play").map(({ body }) => body.action.media);
+  const media = [songs[1], ...songs.slice(3)].map(({ uri }) => uri).filter(Boolean);
+  await expect.poll(plays).toEqual([media]);
+});
+
+test("a station has its name before it is made", async ({ page }) => {
+  await household(page);
+  await page.route("**/api/ask", (route) =>
+    route.request().postDataJSON().query.ask === "station"
+      ? route.fulfill({ status: 502, json: { error: "too few playlists" } })
+      : route.fallback(),
+  );
+  await page.goto("/");
+  await page.locator("section", { hasText: "Stations" }).getByRole("link", { name: /Slow Tram Home/ }).click();
+  await expect(page.getByRole("heading", { name: "Slow Tram Home" })).toBeVisible();
+  await expect(page.getByRole("main").getByText("too few playlists")).toBeVisible();
+});
+
 test("a mood shows playlists, each once", async ({ page }) => {
   await household(page);
   const queries = asked(page);
@@ -41,8 +80,10 @@ test("a mood shows playlists, each once", async ({ page }) => {
   await expect(page.getByRole("main").getByRole("button", { name: "Save as a playlist" })).toHaveCount(0);
 });
 
-test("a mood that does not exist is not found", async ({ page }) => {
+test("what does not exist is not found", async ({ page }) => {
   await household(page);
-  await page.goto("/mood/hangry");
-  await expect(page.getByText("There is nothing here")).toBeVisible();
+  for (const path of ["/mood/hangry", "/station/playlist/0000000000000000000001", "/station/track"]) {
+    await page.goto(path);
+    await expect(page.getByText("There is nothing here")).toBeVisible();
+  }
 });

@@ -7,6 +7,7 @@ mod discover;
 pub mod error;
 mod library;
 mod player;
+mod station;
 mod wire;
 
 pub use auth::{ClientId, Endpoints, InvalidClientId, Login, Tokens};

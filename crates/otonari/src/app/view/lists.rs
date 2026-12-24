@@ -244,13 +244,13 @@ impl App {
         widget::tiles(cards, self.width(), min)
     }
 
-    /// Mixes side by side.
+    /// Mixes or stations side by side: one row, or three where fewer fit.
     pub(super) fn made_tiles(&self, all: &[Made]) -> View<'_> {
-        let (min, ..) = self.grid();
-        let cards = all.iter().map(|made| {
+        let (min, columns, _) = self.grid();
+        let cards = all.iter().take(columns.max(3)).map(|made| {
             self.card(Card {
                 title: &made.title,
-                subtitle: made.subtitle,
+                subtitle: &made.subtitle,
                 art_url: made.art_url.as_ref(),
                 is_artist: false,
                 open: Page::Made(made.clone()),

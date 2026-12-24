@@ -105,6 +105,7 @@ fn Shell() -> impl IntoView {
                     <Route path=path!("/settings") view=settings::Settings/>
                     <Route path=path!("/mix/:name") view=|| view! { <made::MadePage kind="mix"/> }/>
                     <Route path=path!("/mood/:name") view=|| view! { <made::MadePage kind="mood"/> }/>
+                    <Route path=path!("/station/*name") view=|| view! { <made::MadePage kind="station"/> }/>
                     <Route path=path!("/:kind/:id") view=collection::Collection/>
                 </Routes>
             </main>

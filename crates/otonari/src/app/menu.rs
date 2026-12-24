@@ -107,6 +107,17 @@ impl App {
         }
         match choice {
             Choice::Play(mode) => self.play(vec![subject.uri], mode),
+            Choice::Station => {
+                let Subject {
+                    uri,
+                    title,
+                    subtitle,
+                    art_url,
+                    ..
+                } = subject;
+                let station = Made::station(uri, title, subtitle, art_url);
+                self.go(Page::Made(station))
+            }
             Choice::Save | Choice::Unsave => {
                 let is_saved = choice == Choice::Save;
                 self.say(save_done(&subject.uri, is_saved));

@@ -12,6 +12,7 @@ use tokio::sync::{Mutex, OnceCell, watch};
 use tokio::time::{Instant, sleep};
 
 use crate::error::check;
+use crate::station::Stations;
 use crate::wire::Shared;
 use crate::{ClientId, Endpoints, SpotifyError, Tokens};
 
@@ -34,6 +35,7 @@ struct Session {
     blocked: StdMutex<Option<Block>>,
     /// The ID of the account, once it was needed.
     account: OnceCell<String>,
+    stations: Stations,
 }
 
 /// Spotify asked to wait, so it is left alone until then.
@@ -91,6 +93,7 @@ impl Spotify {
             refreshing: Mutex::new(()),
             blocked: StdMutex::new(None),
             account: OnceCell::new(),
+            stations: Stations::default(),
         }))
     }
 
@@ -101,6 +104,10 @@ impl Spotify {
             .get_or_try_init(ask)
             .await
             .map(String::as_str)
+    }
+
+    pub(crate) fn stations(&self) -> &Stations {
+        &self.0.stations
     }
 
     /// Whether both came from the same login.

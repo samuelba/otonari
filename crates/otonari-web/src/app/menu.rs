@@ -55,6 +55,17 @@ impl App {
         let uri = subject.uri.clone();
         match choice {
             Choice::Play(mode) => self.play(vec![uri], mode),
+            Choice::Station => {
+                prefs::remember(&Entry {
+                    uri: uri.clone(),
+                    title: subject.title.clone(),
+                    subtitle: subject.subtitle.clone(),
+                    art_url: subject.art_url.clone(),
+                    can_change: false,
+                    is_own: None,
+                });
+                self.go(&format!("/station{}", path(&uri)));
+            }
             Choice::Save | Choice::Unsave => {
                 let is_saved = choice == Choice::Save;
                 self.say(save_done(&uri, is_saved));

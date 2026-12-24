@@ -708,6 +708,75 @@ async fn a_mood_starts_with_playlists_by_spotify() {
 }
 
 #[tokio::test]
+async fn a_station_comes_from_the_playlists_of_others() {
+    let playlist = |letter: char, owner: &str| {
+        json!({"uri": uri("playlist", letter), "name": "Like it", "owner": {"id": "x",
+            "display_name": owner}})
+    };
+    let found = [
+        playlist('s', "Spotify"),
+        playlist('p', "Robin"),
+        playlist('q', "Kim"),
+    ];
+    let song = |letter: char, artist: &str| {
+        let mut song = track(letter);
+        song["artists"] = json!([{"name": artist}]);
+        json!({"item": song})
+    };
+    let first = json!({"items": [song('b', "B"), song('a', "One"), song('c', "C")]});
+    let answers = [
+        ("/tracks/aaaaaaaaaaaaaaaaaaaaaa", track('a')),
+        (
+            "/artists/rrrrrrrrrrrrrrrrrrrrrr",
+            json!({"name": "One, or Two"}),
+        ),
+        ("/search", json!({"playlists": {"items": found}})),
+        ("/playlists/pppppppppppppppppppppp/items", first),
+    ];
+    let (spotify, fake) = start(&answers).await;
+    let songs = spotify.station(&uri("track", 'a')).await.unwrap();
+    let titles: Vec<_> = songs.iter().map(|song| &*song.title).collect();
+    assert_eq!(titles, ["Track a", "Track b", "Track c"]);
+    let lines = log(&fake);
+    for text in ["songs+like+Track+a+One", "One+radio"] {
+        let asked = format!("GET /v1/search?q={text}&type=playlist&limit=10&offset=0");
+        assert!(lines.contains(&asked));
+    }
+    let read = lines.iter().filter(|line| line.contains("/items"));
+    assert_eq!(read.count(), 2, "not the one by Spotify, and each once");
+
+    let before = lines.len();
+    assert_eq!(spotify.station(&uri("track", 'a')).await.unwrap(), songs);
+    assert_eq!(log(&fake).len(), before, "it was made already");
+
+    let songs = spotify.station(&uri("artist", 'r')).await.unwrap();
+    assert_eq!(songs.len(), 3);
+    let error = spotify.station(&uri("album", 'l')).await.unwrap_err();
+    assert!(matches!(error, SpotifyError::Unsupported(_)));
+}
+
+#[tokio::test]
+async fn a_station_needs_a_playlist_that_can_be_read() {
+    let playlist = json!({"uri": uri("playlist", 'p'), "name": "Like it"});
+    let episode = json!({"uri": uri("episode", 'e'), "name": "Talk", "show": {"name": "Show"}});
+    let answers = [
+        ("/tracks/aaaaaaaaaaaaaaaaaaaaaa", track('a')),
+        ("/search", json!({"playlists": {"items": [playlist]}})),
+    ];
+    let (spotify, fake) = start(&answers).await;
+    let station = async || spotify.station(&uri("track", 'a')).await;
+    assert!(matches!(station().await, Err(SpotifyError::NoStation)));
+    let set = |songs: Value| {
+        let path = "/playlists/pppppppppppppppppppppp/items";
+        fake.lock().unwrap().answers.insert(path, songs);
+    };
+    set(json!({"items": [{"item": episode}]}));
+    assert!(matches!(station().await, Err(SpotifyError::NoStation)));
+    set(json!({"items": [{"item": episode}, {"item": track('b')}]}));
+    assert_eq!(station().await.unwrap().len(), 2, "an error is not kept");
+}
+
+#[tokio::test]
 async fn library_and_search_tell_which_playlists_may_be_changed() {
     let playlist = |owner: &str, collaborative: bool| {
         json!({"uri": uri("playlist", 'p'), "name": "P", "owner": {"id": owner},

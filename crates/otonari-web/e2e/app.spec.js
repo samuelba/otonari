@@ -29,6 +29,7 @@ for (const [device, viewport] of Object.entries({ PHONE, TABLET, DESKTOP })) {
       [`/artist/${uri("artist", 1).split(":")[2]}`, "Thin Walls"],
       ["/mix/weeks", "Slow Tram Home"],
       ["/mood/road_trip", "Sunday Slow"],
+      [`/station/track/${uri("track", 2).split(":")[2]}`, "Harbour Choir"],
       ["/rooms", "Study"],
       ["/queue", "In Living Room"],
       ["/playing", "Paper Lanterns"],

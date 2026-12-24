@@ -2,7 +2,7 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use otonari_core::client::{PLAYS_AT_MOST, Place, Shelf, foresee, outcome};
+use otonari_core::client::{PLAYS_AT_MOST, Place, Shelf, Shelves, foresee, outcome};
 use otonari_core::{
     Action, Answer, Command, MediaList, MediaUri, Output, OutputId, PlayMode, ProfileId, Volume,
     Within,
@@ -162,11 +162,11 @@ impl App {
 
     /// What is known of `shelf` and what follows it, until there is enough to play.
     async fn gather(self, viewer: &ProfileId, shelf: &Shelf) -> Result<Vec<MediaUri>, String> {
-        let (mut media, mut next) = self.shelves.with_untracked(|shelves| {
-            let list = shelves.get(Some(viewer), shelf);
-            list.map(|list| (list.from(shelf, 0).0, list.next))
-                .unwrap_or_default()
-        });
+        let known = |shelves: &Shelves| shelves.known(viewer, shelf);
+        let (mut media, mut next) = self.shelves.with_untracked(known);
+        if media.is_empty() && matches!(shelf, Shelf::Station(_)) {
+            self.say("Looking for songs…");
+        }
         while let Some(offset) = next.filter(|_| media.len() < PLAYS_AT_MOST) {
             match self.ask(viewer.clone(), shelf.query(offset)).await {
                 Ok(Answer::Tracks(page)) => {

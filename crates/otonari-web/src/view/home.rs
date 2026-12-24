@@ -6,7 +6,7 @@ use otonari_core::client::{HOME, Shelf, Subject};
 use otonari_core::{Item, PlayMode};
 
 use super::lists::{Single, Strip};
-use super::made::{Mixes, Moods};
+use super::made::{Mixes, Moods, Stations};
 use super::menu::{MoreButton, right_click};
 use super::people::{ForViewer, Listeners};
 use crate::app::use_app;
@@ -30,7 +30,7 @@ pub fn Home() -> impl IntoView {
                 let is_first = shelf == Shelf::Recent;
                 view! {
                     <Section shelf/>
-                    {is_first.then(|| view! { <Mixes/><Moods/> })}
+                    {is_first.then(|| view! { <Moods/><Mixes/><Stations/> })}
                 }
             })}
         </ForViewer>

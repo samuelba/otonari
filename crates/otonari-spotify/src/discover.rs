@@ -140,7 +140,11 @@ impl Spotify {
         found.into_iter().map(|(_, entry)| entry).collect()
     }
 
-    async fn playlists_about(&self, text: &str, offset: u32) -> Result<Page<Entry>, SpotifyError> {
+    pub(crate) async fn playlists_about(
+        &self,
+        text: &str,
+        offset: u32,
+    ) -> Result<Page<Entry>, SpotifyError> {
         let call = Call::get("/search")
             .query("q", text)
             .query("type", "playlist")

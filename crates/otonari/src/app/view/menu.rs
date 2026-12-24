@@ -39,6 +39,7 @@ const fn icon(choice: Choice) -> Icon {
         Choice::Play(PlayMode::Last) => Icon::PlayLast,
         Choice::Save => Icon::Heart,
         Choice::Unsave => Icon::HeartFilled,
+        Choice::Station => Icon::Station,
         Choice::AddTo => Icon::AddTo,
         Choice::CopyIt => Icon::Plus,
         Choice::Rename => Icon::Rename,

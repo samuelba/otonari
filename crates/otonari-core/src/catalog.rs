@@ -277,6 +277,10 @@ pub enum Query {
         #[serde(default)]
         offset: u32,
     },
+    /// Songs that go with a song or an artist.
+    Station {
+        of: MediaUri,
+    },
     /// What is on an album or a playlist.
     Tracks {
         of: MediaUri,

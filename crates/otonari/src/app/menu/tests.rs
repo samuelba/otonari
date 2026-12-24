@@ -357,6 +357,20 @@ fn a_mix_is_kept_as_a_playlist() {
 }
 
 #[test]
+fn a_song_leads_to_its_station() {
+    let mut app = on(Page::Library(Shelf::Liked), DESKTOP);
+    open(&mut app, SONG);
+    click(&mut app, "Show its station");
+    assert!(app.menu.is_none());
+    let Page::Made(made) = &app.page else {
+        panic!("the station is open");
+    };
+    assert_eq!(made.shelf, Shelf::Station(uri("track", 3)));
+    assert_eq!(made.title, SONG);
+    assert!(app.shelves_on().contains(&made.shelf));
+}
+
+#[test]
 fn a_mood_has_playlists_and_nothing_to_play_at_once() {
     let mut app = on(Page::Home, DESKTOP);
     click(&mut app, "Chill");
