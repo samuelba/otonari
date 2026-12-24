@@ -7,10 +7,10 @@ use iced_test::core::renderer::Headless;
 use iced_test::runtime::user_interface::{Cache, UserInterface};
 use iced_test::simulator::Simulator;
 use otonari_core::api::SonosAccount;
-use otonari_core::client::Shelf;
+use otonari_core::client::{Made, Shelf};
 use otonari_core::{
-    Answer, Entry, Event, Item, LocalPlayer, LocalStage, MediaUri, Order, Output, OutputId,
-    Page as Part, Playback, Profile, Queue, Repeat, SearchResults, State, Status, Volume,
+    Answer, Entry, Event, Item, LocalPlayer, LocalStage, MediaUri, Mood, Order, Output, OutputId,
+    Page as Part, Period, Playback, Profile, Queue, Repeat, SearchResults, State, Status, Volume,
 };
 use otonari_design::Scheme;
 
@@ -233,7 +233,10 @@ pub fn demo(scheme: Scheme, size: Size) -> App {
     ];
     let shelves = [
         (Shelf::Recent, tracks(songs())),
-        (Shelf::TopTracks, tracks(songs())),
+        (Shelf::Mix(Period::Weeks), tracks(songs())),
+        (Shelf::Mix(Period::Months), tracks(songs())),
+        (Shelf::Mix(Period::Year), tracks(songs())),
+        (Shelf::Mood(Mood::Chill), entries(playlists())),
         (Shelf::Liked, tracks(songs())),
         (Shelf::Playlists, entries(playlists())),
         (Shelf::TopArtists, entries(artists)),
@@ -298,6 +301,13 @@ pub fn draw(app: &mut App, name: &str, on: Option<&str>) -> Vec<Message> {
     simulator.into_messages().collect()
 }
 
+pub fn mix() -> Made {
+    Made {
+        art_url: Some("cover-3".into()),
+        ..Made::mix(Period::Weeks, None)
+    }
+}
+
 fn draw_browsing(size: Size, device: &str) {
     let sunday = Page::Open(playlists().remove(0));
     for (page, name) in [
@@ -305,6 +315,8 @@ fn draw_browsing(size: Size, device: &str) {
         (Page::Library(Shelf::Liked), "liked"),
         (Page::Library(Shelf::Playlists), "playlists"),
         (sunday, "playlist"),
+        (Page::Made(mix()), "mix"),
+        (Page::Made(Made::mood(Mood::Chill)), "mood"),
     ] {
         let mut app = on(page, Scheme::Dark, size);
         draw(&mut app, &format!("{name}-{device}"), None);

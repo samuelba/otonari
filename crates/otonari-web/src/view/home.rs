@@ -6,6 +6,7 @@ use otonari_core::client::{HOME, Shelf, Subject};
 use otonari_core::{Item, PlayMode};
 
 use super::lists::{Single, Strip};
+use super::made::{Mixes, Moods};
 use super::menu::{MoreButton, right_click};
 use super::people::{ForViewer, Listeners};
 use crate::app::use_app;
@@ -25,7 +26,13 @@ pub fn Home() -> impl IntoView {
         <ForViewer>
             <h1>{greeting}</h1>
             <div class="narrow"><Listeners/></div>
-            {HOME.map(|shelf| view! { <Section shelf/> })}
+            {HOME.map(|shelf| {
+                let is_first = shelf == Shelf::Recent;
+                view! {
+                    <Section shelf/>
+                    {is_first.then(|| view! { <Mixes/><Moods/> })}
+                }
+            })}
         </ForViewer>
     }
 }
@@ -39,7 +46,7 @@ fn Section(shelf: Shelf) -> impl IntoView {
     let name = shelf.with_value(|shelf| match shelf {
         Shelf::Recent => "Jump back in",
         Shelf::Playlists => "Playlists",
-        Shelf::TopTracks => "Played the most",
+        Shelf::Mix(_) => "Played the most",
         _ => "Favourite artists",
     });
     let all = shelf.with_value(|shelf| *shelf == Shelf::Playlists);

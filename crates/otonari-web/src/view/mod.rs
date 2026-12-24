@@ -7,6 +7,7 @@ mod home;
 mod library;
 mod lists;
 mod login;
+mod made;
 mod menu;
 mod people;
 mod player;
@@ -102,6 +103,8 @@ fn Shell() -> impl IntoView {
                     <Route path=path!("/queue") view=queue::QueuePage/>
                     <Route path=path!("/playing") view=player::Playing/>
                     <Route path=path!("/settings") view=settings::Settings/>
+                    <Route path=path!("/mix/:name") view=|| view! { <made::MadePage kind="mix"/> }/>
+                    <Route path=path!("/mood/:name") view=|| view! { <made::MadePage kind="mood"/> }/>
                     <Route path=path!("/:kind/:id") view=collection::Collection/>
                 </Routes>
             </main>

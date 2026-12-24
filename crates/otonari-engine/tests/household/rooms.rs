@@ -384,7 +384,7 @@ async fn questions_go_to_the_right_library() {
     }
     let kids = profile("kids");
     home.engine.log_out(&kids).unwrap();
-    let error = home.engine.ask(&kids, &Query::TopTracks).await;
+    let error = home.engine.ask(&kids, &Query::RecentTracks).await;
     assert!(matches!(error, Err(EngineError::NotLoggedIn(name)) if name == "Kids"));
 }
 

@@ -60,6 +60,34 @@ fn about(app: App, uri: &MediaUri) -> Entry {
     })
 }
 
+/// What is above a list. `children` are what can be done with all of it.
+#[component]
+pub fn Head(
+    #[prop(into)] kind: Signal<String>,
+    #[prop(into)] title: Signal<String>,
+    #[prop(into)] subtitle: Signal<String>,
+    cover: Option<AnyView>,
+    children: Children,
+) -> impl IntoView {
+    let back = || {
+        if let Ok(history) = window().history() {
+            let _ = history.back();
+        }
+    };
+    view! {
+        <IconButton icon=Icon::Back label="Back" press=back/>
+        <div class="collection">
+            {cover}
+            <div>
+                <p class="note">{kind}</p>
+                <h1>{title}</h1>
+                <p class="by">{subtitle}</p>
+                <div class="pills">{children()}</div>
+            </div>
+        </div>
+    }
+}
+
 #[component]
 fn Known(uri: MediaUri) -> impl IntoView {
     let app = use_app();
@@ -93,25 +121,18 @@ fn Known(uri: MediaUri) -> impl IntoView {
         let subject = move || Some(Subject::entry(&entry.get_untracked()));
         view! { <MoreButton title subject/> }
     };
-    let back = || {
-        if let Ok(history) = window().history() {
-            let _ = history.back();
-        }
-    };
+    let class = if is_artist { "round" } else { "" };
+    let url = Signal::derive(move || entry.read().art_url.clone());
     view! {
-        <IconButton icon=Icon::Back label="Back" press=back/>
-        <div class="collection">
-            <Cover
-                class=if is_artist { "round" } else { "" }
-                url=Signal::derive(move || entry.read().art_url.clone())
-            />
-            <div>
-                <p class="note">{kind_name(uri.kind())}</p>
-                <h1>{name}</h1>
-                <p class="by">{move || entry.read().subtitle.clone()}</p>
-                <div class="pills">{play}{more}</div>
-            </div>
-        </div>
+        <Head
+            kind=kind_name(uri.kind())
+            title=name
+            subtitle=Signal::derive(move || entry.read().subtitle.clone())
+            cover=Some(view! { <Cover class url/> }.into_any())
+        >
+            {play}
+            {more}
+        </Head>
         {is_artist.then(|| view! { <h2>"Albums"</h2> })}
         <Contents shelf=Signal::stored(shelf)/>
     }

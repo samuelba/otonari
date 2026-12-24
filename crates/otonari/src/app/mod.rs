@@ -20,10 +20,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use iced::keyboard;
 use iced::{Point, Size, Subscription, Task, Theme, window};
-use otonari_core::client::{Dials, Followed, List, Menu, Place, Presses, Shelf, Shelves, Subject};
+use otonari_core::client::{
+    Dials, Followed, List, Made, Menu, Place, Presses, Shelf, Shelves, Subject,
+};
 use otonari_core::{
-    Action, Answer, Entry, Event, Item, MediaUri, Output, OutputId, PlayMode, ProfileId, Queue,
-    SearchResults, State, Status, Volume,
+    Action, Answer, Edit, Entry, Event, Item, MediaUri, Output, OutputId, PlayMode, ProfileId,
+    Queue, SearchResults, State, Status, Volume,
 };
 use otonari_design::Scheme;
 use tokio::sync::watch;
@@ -43,6 +45,8 @@ const SEARCH: &str = "search";
 const CONTENT: &str = "content";
 /// The queue next to what plays.
 const BESIDE: &str = "beside";
+/// How many of the songs played the most are on the first page.
+const MOST_PLAYED: usize = 5;
 const MIN_SIZE: Size = Size::new(360.0, 560.0);
 
 /// `folder` has the settings, and what the window remembers.
@@ -85,6 +89,8 @@ pub enum Page {
     Library(Shelf),
     /// An album, a playlist or an artist.
     Open(Entry),
+    /// A mix or a mood.
+    Made(Made),
     Rooms,
     Queue,
     Playing,
@@ -108,6 +114,8 @@ pub enum Message {
     Found(u64, Result<Answer, String>),
     Play(Vec<MediaUri>, PlayMode),
     PlayAll(Shelf),
+    /// Makes a playlist with the same songs.
+    Keep(Made),
     /// Plays the tracks of a list from this one on.
     PlayFrom(Shelf, usize),
     Do(OutputId, Action),
@@ -206,6 +214,8 @@ pub struct App {
     heart: Option<(ProfileId, MediaUri, bool)>,
     expanded: Option<OutputId>,
     menu: Option<(Menu, Point)>,
+    /// Makes a mix into a playlist, until that is done.
+    keeping: Option<Edit>,
     setup: Setup,
     /// Open while AI agents get in.
     door: Option<Door>,
@@ -289,6 +299,7 @@ impl App {
             heart: None,
             expanded: None,
             menu: None,
+            keeping: None,
             setup,
             door: None,
             toast: None,

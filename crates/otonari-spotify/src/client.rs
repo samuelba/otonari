@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use otonari_core::MediaUri;
 use reqwest::header::CONTENT_LENGTH;
 use reqwest::{Method, Response, StatusCode};
 use serde::de::DeserializeOwned;
@@ -11,6 +12,7 @@ use tokio::sync::{Mutex, OnceCell, watch};
 use tokio::time::{Instant, sleep};
 
 use crate::error::check;
+use crate::wire::Shared;
 use crate::{ClientId, Endpoints, SpotifyError, Tokens};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -114,6 +116,18 @@ impl Spotify {
 
     pub(crate) async fn fetch<T: DeserializeOwned>(&self, call: Call) -> Result<T, SpotifyError> {
         Ok(self.send(call).await?.json().await?)
+    }
+
+    /// What `media` is called where its link leads. That needs no login, and also works for what
+    /// Spotify hides from apps.
+    pub(crate) async fn shared(&self, media: &MediaUri) -> Result<Shared, SpotifyError> {
+        let session = &self.0;
+        let request = session
+            .http
+            .get(format!("{}/oembed", session.endpoints.open))
+            .query(&[("url", media.link())])
+            .timeout(TIMEOUT);
+        Ok(check(request.send().await?).await?.json().await?)
     }
 
     pub(crate) async fn send(&self, call: Call) -> Result<Response, SpotifyError> {

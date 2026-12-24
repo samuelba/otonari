@@ -6,13 +6,13 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::extract::{Form, Request, State};
-use axum::http::{Response, StatusCode};
-use axum::routing::post;
+use axum::extract::{Form, Query, Request, State};
+use axum::http::{HeaderMap, Response, StatusCode};
+use axum::routing::{get, post};
 use otonari_core::{
-    DeviceId, Edit, MediaList, MediaUri, PlaylistChange, Repeat, Status, Step, Volume,
+    DeviceId, Edit, MediaList, MediaUri, Mood, Period, PlaylistChange, Repeat, Status, Step, Volume,
 };
-use otonari_spotify::{Endpoints, Login, Period, Spotify, SpotifyError, Start, Tokens};
+use otonari_spotify::{Endpoints, Login, Spotify, SpotifyError, Start, Tokens};
 use serde_json::{Value, json};
 
 const CLIENT: &str = "0123456789abcdef0123456789abcdef";
@@ -63,6 +63,24 @@ async fn token(
         200,
         &json!({"access_token": fake.access, "token_type": "Bearer", "expires_in": 3600,
             "refresh_token": refresh}),
+    )
+}
+
+/// Knows the names of everything but `Deep Sleep`.
+async fn shared(
+    State(fake): State<Shared>,
+    Query(asked): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response<Body> {
+    assert!(!headers.contains_key("authorization"));
+    let link = asked["url"].clone();
+    fake.lock().unwrap().log.push(format!("shared {link}"));
+    if link.ends_with("37i9dQZF1DWYcDQ1hSjOpY") {
+        return json_answer(404, &json!({}));
+    }
+    json_answer(
+        200,
+        &json!({"title": "By Spotify", "thumbnail_url": "large"}),
     )
 }
 
@@ -121,6 +139,7 @@ async fn serve() -> (Endpoints, Shared) {
     }));
     let app = Router::new()
         .route("/api/token", post(token))
+        .route("/open/oembed", get(shared))
         .fallback(api)
         .with_state(fake.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -129,6 +148,7 @@ async fn serve() -> (Endpoints, Shared) {
     let endpoints = Endpoints {
         accounts: format!("http://{address}"),
         api: format!("http://{address}/v1"),
+        open: format!("http://{address}/open"),
     };
     (endpoints, fake)
 }
@@ -656,6 +676,35 @@ async fn a_playlist_gets_another_name() {
     spotify.edit(&rename).await.unwrap();
     let expected = format!("PUT /v1/playlists/{} {{\"name\":\"Rain\"}}", id('p'));
     assert_eq!(log(&fake), [expected]);
+}
+
+#[tokio::test]
+async fn a_mood_starts_with_playlists_by_spotify() {
+    let playlist = json!({"uri": uri("playlist", 'p'), "name": "Rain", "owner": {"id": "sam"}});
+    let found = json!({"playlists": {"items": [null, playlist], "next": "more"}});
+    let (spotify, fake) = start(&[("/search", found), ("/me", json!({"id": "sam"}))]).await;
+    let page = spotify.mood(Mood::Sleep, 0).await.unwrap();
+    let titles: Vec<_> = page.items.iter().map(|entry| &*entry.title).collect();
+    assert_eq!(
+        titles,
+        ["By Spotify", "Rain"],
+        "without the one that is gone"
+    );
+    assert_eq!(page.items[0].art_url.as_deref(), Some("large"));
+    assert_eq!(page.items[0].is_own, Some(false));
+    assert_eq!(page.items[1].is_own, Some(true));
+    assert_eq!(page.next, Some(2));
+
+    let before = log(&fake).len();
+    let page = spotify.mood(Mood::Sleep, 2).await.unwrap();
+    assert_eq!(page.items.len(), 1);
+    let asked = "GET /v1/search?q=sleep&type=playlist&limit=10&offset=2";
+    assert_eq!(log(&fake)[before..], [asked]);
+
+    let last = json!({"playlists": {"items": [null], "offset": 990, "next": "more"}});
+    fake.lock().unwrap().answers.insert("/search", last);
+    let page = spotify.mood(Mood::Sleep, 990).await.unwrap();
+    assert_eq!(page.next, None, "there is an end");
 }
 
 #[tokio::test]

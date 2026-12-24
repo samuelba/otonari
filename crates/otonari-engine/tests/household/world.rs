@@ -603,6 +603,7 @@ impl Home {
             spotify: Endpoints {
                 accounts: format!("http://{address}"),
                 api: format!("http://{address}/v1"),
+                open: format!("http://{address}/open"),
             },
             sonos: Timing {
                 silence: Duration::from_millis(20),

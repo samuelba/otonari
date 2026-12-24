@@ -1,7 +1,7 @@
 //! Answers questions about Spotify and the libraries of the household.
 
-use otonari_core::{Answer, Edit, MediaUri, Page, PlaylistChange, ProfileId, Query};
-use otonari_spotify::{Period, Spotify, SpotifyError};
+use otonari_core::{Answer, Edit, MediaUri, Page, Period, PlaylistChange, ProfileId, Query};
+use otonari_spotify::{Spotify, SpotifyError};
 
 use crate::EngineError;
 use crate::engine::Engine;
@@ -57,12 +57,13 @@ async fn answer(spotify: &Spotify, query: &Query) -> Result<Answer, SpotifyError
         Query::SavedAlbums { offset } => Answer::Entries(spotify.saved_albums(*offset).await?),
         Query::Playlists { offset } => Answer::Entries(spotify.playlists(*offset).await?),
         Query::RecentTracks => Answer::Tracks(whole(spotify.recent_tracks().await?)),
-        Query::TopTracks => Answer::Tracks(whole(spotify.top_tracks(Period::default()).await?)),
+        Query::TopTracks { period } => Answer::Tracks(whole(spotify.top_tracks(*period).await?)),
         Query::TopArtists => Answer::Entries(Page {
             items: spotify.top_artists(Period::default()).await?,
             next: None,
             order: None,
         }),
+        Query::Mood { mood, offset } => Answer::Entries(spotify.mood(*mood, *offset).await?),
         Query::Tracks { of, offset } => Answer::Tracks(spotify.tracks(of, *offset).await?),
         Query::ArtistAlbums { artist, offset } => {
             Answer::Entries(spotify.artist_albums(artist, *offset).await?)

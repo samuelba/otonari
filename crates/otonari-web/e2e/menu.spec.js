@@ -137,7 +137,7 @@ test("fingers find the menu of cards and recent songs", async ({ browser }) => {
   await choose(page, "Add to a playlist…");
   await choose(page, "Close");
   await expect(menu(page)).toHaveCount(0);
-  await page.locator(".tile").first().getByRole("button", { name: /^More for/ }).tap();
+  await page.locator(".tile").getByRole("button", { name: /^More for/ }).first().tap();
   await expect(menu(page)).toBeVisible();
   await context.close();
 });

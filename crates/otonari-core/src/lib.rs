@@ -14,8 +14,8 @@ pub mod state;
 pub mod volume;
 
 pub use catalog::{
-    Answer, Edit, Entry, InvalidPlaylistName, Order, Page, PlaylistChange, PlaylistName, Query,
-    Queue, SearchResults, Step,
+    Answer, Edit, Entry, InvalidPlaylistName, Mood, Order, Page, Period, PlaylistChange,
+    PlaylistName, Query, Queue, SearchResults, Step,
 };
 pub use command::{Action, Command, InvalidCommand, MediaList, PlayMode, Within};
 pub use local::{LocalPlayer, LocalStage};

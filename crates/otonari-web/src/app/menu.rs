@@ -3,7 +3,7 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use otonari_core::api::{EditPlaylists, Edited};
-use otonari_core::client::{Choice, Menu, Stage, Subject, edit_begun, edit_done, save_done};
+use otonari_core::client::{Choice, Made, Menu, Stage, Subject, edit_begun, edit_done, save_done};
 use otonari_core::{Edit, Entry, ProfileId, Query};
 
 use super::App;
@@ -111,6 +111,21 @@ impl App {
         self.save(playlist, false);
     }
 
+    /// Makes a playlist out of a mix.
+    pub fn keep(self, made: &Made) {
+        if self.keeping.with_untracked(Option::is_some) {
+            return;
+        }
+        let edit = self.shelves.with_untracked(|shelves| {
+            let list = shelves.get(self.viewer.get_untracked().as_ref(), &made.shelf)?;
+            made.keep(list)
+        });
+        if let Some(edit) = edit {
+            self.keeping.set(Some(edit.clone()));
+            self.edit(edit, "");
+        }
+    }
+
     fn edit(self, edit: Edit, playlist: &str) {
         self.menu.set(None);
         let Some(profile) = self.viewer.get_untracked() else {
@@ -125,6 +140,12 @@ impl App {
             };
             let answer = api::post::<Edited>("/api/edit-playlists", &ask).await;
             let answer = self.noted(answer);
+            if self
+                .keeping
+                .with_untracked(|kept| kept.as_ref() == Some(&ask.edit))
+            {
+                self.keeping.set(None);
+            }
             self.edited(&profile, &ask.edit, answer.is_ok());
             self.say(answer.map_or_else(|error| error, |_| done));
         });

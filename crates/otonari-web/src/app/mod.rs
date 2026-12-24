@@ -11,8 +11,8 @@ use leptos::task::spawn_local;
 use otonari_core::api::Setup;
 use otonari_core::client::{Dials, Followed, Menu, Presses, Shelves};
 use otonari_core::{
-    Action, Event, Item, MediaUri, Output, OutputId, Profile, ProfileId, Queue, SearchResults,
-    State, Status,
+    Action, Edit, Event, Item, MediaUri, Output, OutputId, Profile, ProfileId, Queue,
+    SearchResults, State, Status,
 };
 use wasm_bindgen::JsCast as _;
 
@@ -71,6 +71,8 @@ pub struct App {
     pub menu: RwSignal<Option<Menu>>,
     /// Where the menu was asked for.
     pub menu_at: RwSignal<(i32, i32)>,
+    /// Makes a mix into a playlist, until that is done.
+    pub keeping: RwSignal<Option<Edit>>,
     pub toast: RwSignal<Option<String>>,
     /// The engine's time, for progress bars.
     pub now: RwSignal<u64>,
@@ -147,6 +149,7 @@ impl App {
             setup: RwSignal::new(None),
             menu: RwSignal::new(None),
             menu_at: RwSignal::new((0, 0)),
+            keeping: RwSignal::new(None),
             toast: RwSignal::new(None),
             now: RwSignal::new(0),
             dials: RwSignal::default(),

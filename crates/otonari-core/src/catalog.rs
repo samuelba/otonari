@@ -216,6 +216,34 @@ pub struct SearchResults {
     pub playlists: Vec<Entry>,
 }
 
+/// How far back favorites are counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Period {
+    /// About four weeks.
+    Weeks,
+    /// About six months.
+    #[default]
+    Months,
+    /// About a year.
+    Year,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mood {
+    Chill,
+    Focus,
+    Happy,
+    Party,
+    Workout,
+    Dinner,
+    Calm,
+    Sleep,
+    Sad,
+    RoadTrip,
+}
+
 /// What clients can ask about Spotify and somebody's library.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
@@ -238,8 +266,17 @@ pub enum Query {
         offset: u32,
     },
     RecentTracks,
-    TopTracks,
+    TopTracks {
+        #[serde(default)]
+        period: Period,
+    },
     TopArtists,
+    /// Playlists for a mood.
+    Mood {
+        mood: Mood,
+        #[serde(default)]
+        offset: u32,
+    },
     /// What is on an album or a playlist.
     Tracks {
         of: MediaUri,
@@ -324,6 +361,19 @@ mod tests {
         assert_eq!(long.as_str().chars().count(), 100);
         assert_eq!(PlaylistName::from_title("  "), None);
         assert!(serde_json::from_str::<PlaylistName>(r#""""#).is_err());
+    }
+
+    #[test]
+    fn older_apps_do_not_name_a_period() {
+        let asked: Query = serde_json::from_str(r#"{"ask": "top_tracks"}"#).unwrap();
+        let period = Period::Months;
+        assert_eq!(asked, Query::TopTracks { period });
+        let asked = r#"{"ask": "mood", "mood": "road_trip"}"#;
+        let mood = Mood::RoadTrip;
+        assert_eq!(
+            serde_json::from_str::<Query>(asked).unwrap(),
+            Query::Mood { mood, offset: 0 }
+        );
     }
 
     #[test]

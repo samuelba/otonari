@@ -1,7 +1,7 @@
 //! Search, the account's library, and what is inside albums, artists and playlists.
 
 use otonari_core::{
-    Edit, Entry, Item, MediaKind, MediaUri, Order, Page, PlaylistChange, PlaylistName,
+    Edit, Entry, Item, MediaKind, MediaUri, Order, Page, Period, PlaylistChange, PlaylistName,
     SearchResults, Step,
 };
 use reqwest::Method;
@@ -13,7 +13,7 @@ use crate::wire::{Collection, Paging, Rights, Row, Saved, Track, Versioned};
 use crate::{Spotify, SpotifyError};
 
 /// The most Spotify returns per request.
-const SEARCH_LIMIT: u32 = 10;
+pub(crate) const SEARCH_LIMIT: u32 = 10;
 const ARTIST_ALBUMS_LIMIT: u32 = 10;
 const LIMIT: u32 = 50;
 const PLAYLIST_LIMIT: u32 = 100;
@@ -28,34 +28,12 @@ pub struct Account {
     pub display_name: Option<String>,
 }
 
-/// How far back favorites are counted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Period {
-    /// About four weeks.
-    Weeks,
-    /// About six months.
-    #[default]
-    Months,
-    /// About a year.
-    Year,
-}
-
-impl Period {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Weeks => "short_term",
-            Self::Months => "medium_term",
-            Self::Year => "long_term",
-        }
-    }
-}
-
 #[derive(Deserialize)]
-struct Found {
+pub(crate) struct Found {
     tracks: Option<Paging>,
     albums: Option<Paging>,
     artists: Option<Paging>,
-    playlists: Option<Paging>,
+    pub(crate) playlists: Option<Paging>,
 }
 
 #[derive(Deserialize)]
@@ -315,9 +293,17 @@ impl Spotify {
 
     async fn top(&self, kind: &str, period: Period) -> Result<Paging, SpotifyError> {
         let call = Call::get(format!("/me/top/{kind}"))
-            .query("time_range", period.as_str())
+            .query("time_range", time_range(period))
             .query("limit", LIMIT);
         self.fetch(call).await
+    }
+}
+
+const fn time_range(period: Period) -> &'static str {
+    match period {
+        Period::Weeks => "short_term",
+        Period::Months => "medium_term",
+        Period::Year => "long_term",
     }
 }
 

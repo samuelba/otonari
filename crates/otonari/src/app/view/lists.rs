@@ -1,8 +1,8 @@
 //! Tracks in rows, and albums, artists and playlists as covers.
 
 use iced::widget::{Column, button, column, container, hover, row, sensor, space, text};
-use iced::{Alignment, Element, Length};
-use otonari_core::client::{List, Shelf, Subject, time};
+use iced::{Alignment, Length};
+use otonari_core::client::{List, Made, Shelf, Subject, time};
 use otonari_core::{Entry, Item, MediaKind, PlayMode};
 use otonari_design::{radius, space as gap};
 
@@ -27,6 +27,17 @@ pub struct Track<'a> {
     pub current: bool,
     /// The playlist it can be taken out of.
     pub within: Option<Shelf>,
+}
+
+/// A cover with its name.
+struct Card<'a> {
+    title: &'a str,
+    subtitle: &'a str,
+    art_url: Option<&'a String>,
+    is_artist: bool,
+    open: Page,
+    play: Option<Message>,
+    subject: Option<Subject>,
 }
 
 impl App {
@@ -215,39 +226,70 @@ impl App {
         entries: impl ExactSizeIterator<Item = &'a Entry>,
         rows: Option<usize>,
     ) -> View<'a> {
+        let (min, columns, _) = self.grid();
+        let shown = rows.map_or(entries.len(), |rows| rows * columns);
+        let cards = entries.take(shown).map(|entry| {
+            let is_artist = entry.uri.kind() == MediaKind::Artist;
+            let play = Message::Play(vec![entry.uri.clone()], PlayMode::Now);
+            self.card(Card {
+                title: &entry.title,
+                subtitle: &entry.subtitle,
+                art_url: entry.art_url.as_ref(),
+                is_artist,
+                open: Page::Open(entry.clone()),
+                play: (!is_artist).then_some(play),
+                subject: Some(Subject::entry(entry)),
+            })
+        });
+        widget::tiles(cards, self.width(), min)
+    }
+
+    /// Mixes side by side.
+    pub(super) fn made_tiles(&self, all: &[Made]) -> View<'_> {
+        let (min, ..) = self.grid();
+        let cards = all.iter().map(|made| {
+            self.card(Card {
+                title: &made.title,
+                subtitle: made.subtitle,
+                art_url: made.art_url.as_ref(),
+                is_artist: false,
+                open: Page::Made(made.clone()),
+                play: Some(Message::PlayAll(made.shelf.clone())),
+                subject: None,
+            })
+        });
+        widget::tiles(cards, self.width(), min)
+    }
+
+    /// How wide covers are at least, how many fit side by side, and how wide they are then.
+    fn grid(&self) -> (f32, usize, f32) {
         let width = self.width();
         let min = if width < 480.0 { 130.0 } else { 156.0 };
         let columns = widget::columns(width, min);
         #[allow(clippy::cast_precision_loss)] // a handful of columns
         let count = columns as f32;
-        let side = (width - gap::L * (count - 1.0)) / count;
-        let shown = rows.map_or(entries.len(), |rows| rows * columns);
-        let cards = entries.take(shown).map(|entry| self.card(entry, side));
-        widget::tiles(cards, width, min)
+        (min, columns, (width - gap::L * (count - 1.0)) / count)
     }
 
-    fn card<'a>(&'a self, entry: &'a Entry, side: f32) -> Element<'a, Message> {
+    fn card(&self, card: Card<'_>) -> View<'_> {
         let look = self.look;
-        let is_artist = entry.uri.kind() == MediaKind::Artist;
-        let picture = self.covers.get(entry.art_url.as_ref(), art::Size::Card);
+        let (.., side) = self.grid();
+        let picture = self.covers.get(card.art_url, art::Size::Card);
         let picture = picture.map(|picture| picture.handle.clone());
-        let title = widget::shorten(&entry.title, side, 14.0);
-        let subtitle = widget::shorten(&entry.subtitle, side, 13.0);
-        let cover = widget::cover(picture, side, is_artist, look);
-        let play = Message::Play(vec![entry.uri.clone()], PlayMode::Now);
-        let subject = Subject::entry(entry);
-        let more = widget::icon_button(
-            Icon::More,
-            "More",
-            look,
-            look.text,
-            Some(offer(subject.clone())),
-        );
-        let more = container(more).style(move |_| container::Style {
-            border: iced::border::rounded(radius::PILL),
-            ..look.plain(look.surface[1])
+        let title = widget::shorten(card.title, side, 14.0);
+        let subtitle = widget::shorten(card.subtitle, side, 13.0);
+        let cover = widget::cover(picture, side, card.is_artist, look);
+        let more = card.subject.clone().map(|subject| {
+            let more =
+                widget::icon_button(Icon::More, "More", look, look.text, Some(offer(subject)));
+            container(more).style(move |_| container::Style {
+                border: iced::border::rounded(radius::PILL),
+                ..look.plain(look.surface[1])
+            })
         });
-        let play = (!is_artist).then(|| widget::play_button(false, 44.0, look, Some(play)));
+        let play = card
+            .play
+            .map(|play| widget::play_button(false, 44.0, look, Some(play)));
         let extras = row![more, space().width(Length::Fill), play].align_y(Alignment::End);
         let extras = container(extras).align_bottom(Length::Fill).padding(gap::S);
         let cover = hover(cover, extras);
@@ -258,16 +300,16 @@ impl App {
             (!subtitle.is_empty()).then(|| widget::line(subtitle, 13.0, look.muted))
         ]
         .spacing(gap::XS)
-        .align_x(if is_artist {
+        .align_x(if card.is_artist {
             Alignment::Center
         } else {
             Alignment::Start
         });
-        let card = button(content)
+        let control = button(content)
             .padding(0)
             .width(Length::Fill)
-            .on_press(Message::Go(Page::Open(entry.clone())))
+            .on_press(Message::Go(card.open))
             .style(move |_, _| button::Style::default());
-        with_menu(card, Some(subject))
+        with_menu(control, card.subject)
     }
 }

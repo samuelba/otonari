@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::operation;
 use iced::{Task, window};
-use otonari_core::client::{HOME, Shelf, foresee, outcome};
+use otonari_core::client::{HOME, PERIODS, Shelf, foresee, outcome};
 use otonari_core::{
     Action, Answer, Event, MediaKind, MediaUri, OutputId, PlayMode, Playback, PlaylistChange,
     Profile, ProfileId, Query, Queue, Status, Volume,
@@ -14,7 +14,7 @@ use otonari_core::{
 
 use super::art::{self, Key as CoverKey};
 use super::style::Look;
-use super::{App, CONTENT, Message, PREFS, Page, SEARCH, Seek, now_ms};
+use super::{App, CONTENT, MOST_PLAYED, Message, PREFS, Page, SEARCH, Seek, now_ms};
 use crate::desktop::mpris::{Control, Shown};
 
 const TYPING: Duration = Duration::from_millis(300);
@@ -87,6 +87,7 @@ impl App {
             Message::Found(generation, answer) => self.found(generation, answer),
             Message::Play(media, mode) => return self.play(media, mode),
             Message::PlayAll(shelf) => return self.play_all(shelf),
+            Message::Keep(made) => return self.keep(&made),
             Message::PlayFrom(shelf, start) => return self.play_from(&shelf, start),
             Message::Gathered(wish, place, media) => match media {
                 _ if wish != self.wish => {}
@@ -217,9 +218,14 @@ impl App {
     /// The lists the current page shows.
     fn shelves_on(&self) -> Vec<Shelf> {
         let mut shelves = match &self.page {
-            Page::Home => HOME.to_vec(),
+            Page::Home => {
+                let mixes = PERIODS.map(Shelf::Mix).into_iter();
+                let mixes = mixes.filter(|mix| !HOME.contains(mix));
+                HOME.into_iter().chain(mixes).collect()
+            }
             Page::Library(shelf) => vec![shelf.clone()],
             Page::Open(entry) => vec![Shelf::of(&entry.uri)],
+            Page::Made(made) => vec![made.shelf.clone()],
             _ => Vec::new(),
         };
         if self.chooses_playlist() && !shelves.contains(&Shelf::Playlists) {
@@ -597,16 +603,29 @@ impl App {
         let mut urls: Vec<_> = items.map(|item| (item.art_url.as_ref(), Row)).collect();
         for shelf in self.shelves_on() {
             if let Some(list) = self.shelf(&shelf) {
-                urls.extend(list.tracks.iter().map(|item| (item.art_url.as_ref(), Row)));
+                let most = match (&self.page, &shelf) {
+                    (Page::Home, Shelf::Mix(_)) if !HOME.contains(&shelf) => 0,
+                    (Page::Home, Shelf::Mix(_)) => MOST_PLAYED,
+                    _ => usize::MAX,
+                };
+                let tracks = list.tracks.iter().take(most);
+                urls.extend(tracks.map(|item| (item.art_url.as_ref(), Row)));
                 let entries = list.entries.iter();
                 urls.extend(entries.map(|entry| (entry.art_url.as_ref(), Card)));
             }
         }
+        let mixes = self.mixes();
+        let made = match &self.page {
+            Page::Made(made) => self.art_of(made),
+            _ => None,
+        };
         match (&self.page, &self.search.results) {
             (Page::Playing, _) => {
                 urls.push((self.item().and_then(|item| item.art_url.as_ref()), Full));
             }
             (Page::Open(entry), _) => urls.push((entry.art_url.as_ref(), Card)),
+            (Page::Made(_), _) => urls.push((made.as_ref(), Card)),
+            (Page::Home, _) => urls.extend(mixes.iter().map(|mix| (mix.art_url.as_ref(), Card))),
             (Page::Search, Some(found)) => {
                 urls.extend(found.tracks.iter().map(|item| (item.art_url.as_ref(), Row)));
                 let entries = [&found.albums, &found.artists, &found.playlists];

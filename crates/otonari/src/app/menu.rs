@@ -2,7 +2,9 @@
 
 use iced::widget::operation;
 use iced::{Point, Task};
-use otonari_core::client::{Choice, Menu, Shelf, Stage, Subject, edit_begun, edit_done, save_done};
+use otonari_core::client::{
+    Choice, Made, Menu, Shelf, Stage, Subject, edit_begun, edit_done, save_done,
+};
 use otonari_core::{Answer, Edit, Entry, MediaUri, ProfileId, Query};
 
 use super::{App, Message, Page};
@@ -155,6 +157,17 @@ impl App {
         }
     }
 
+    /// Makes a playlist out of a mix.
+    pub(super) fn keep(&mut self, made: &Made) -> Task<Message> {
+        match self.shelf(&made.shelf).and_then(|list| made.keep(list)) {
+            Some(edit) if self.keeping.is_none() => {
+                self.keeping = Some(edit.clone());
+                self.edit(edit, "")
+            }
+            _ => Task::none(),
+        }
+    }
+
     fn edit(&mut self, edit: Edit, playlist: &str) -> Task<Message> {
         self.menu = None;
         let Some(viewer) = self.viewer().cloned() else {
@@ -177,6 +190,7 @@ impl App {
         answer: Result<MediaUri, String>,
     ) -> Task<Message> {
         let is_done = answer.is_ok();
+        self.keeping.take_if(|kept| kept == edit);
         self.say(answer.map_or_else(|error| error, |_| done));
         if let Edit::Rename { playlist, name } = edit {
             if !is_done {

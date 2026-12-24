@@ -9,7 +9,7 @@ use serde_json::Value;
 /// Album art is shown at up to 640 px, lists use the smallest above this.
 const ART_WIDTH: u32 = 300;
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct Paging {
     #[serde(default)]
     items: Vec<Value>,
@@ -135,6 +135,13 @@ pub struct Versioned {
 #[derive(Deserialize)]
 pub struct OwnerId {
     pub id: String,
+}
+
+/// What a link shows in a chat.
+#[derive(Deserialize)]
+pub struct Shared {
+    pub title: String,
+    pub thumbnail_url: Option<String>,
 }
 
 /// Who may change a playlist, and which version it is.

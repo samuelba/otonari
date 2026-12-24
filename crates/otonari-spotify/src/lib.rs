@@ -3,6 +3,7 @@
 
 pub mod auth;
 pub mod client;
+mod discover;
 pub mod error;
 mod library;
 mod player;
@@ -11,5 +12,5 @@ mod wire;
 pub use auth::{ClientId, Endpoints, InvalidClientId, Login, Tokens};
 pub use client::Spotify;
 pub use error::SpotifyError;
-pub use library::{Account, Period};
+pub use library::Account;
 pub use player::Start;

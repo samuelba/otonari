@@ -113,6 +113,7 @@ impl App {
             Page::Search => self.search_page(),
             Page::Library(shelf) => self.library(shelf),
             Page::Open(entry) => self.collection(entry),
+            Page::Made(made) => self.made(made),
             Page::Rooms => self.rooms_page(),
             Page::Queue => self.queue_page(),
             Page::Settings => self.settings_page(),

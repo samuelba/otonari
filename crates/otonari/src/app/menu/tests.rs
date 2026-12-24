@@ -1,6 +1,6 @@
 use iced::mouse;
 use iced_test::simulator::Simulator;
-use otonari_core::PlaylistName;
+use otonari_core::{MediaList, PlaylistName};
 use otonari_design::Scheme;
 
 use super::super::preview::{RENDERER, demo, draw, paint, playlists, uri};
@@ -322,4 +322,61 @@ fn what_plays_has_a_menu_too() {
     });
     update(&mut app, messages);
     assert_eq!(said(&mut app), "Choose a room first");
+}
+
+#[test]
+fn a_mix_is_kept_as_a_playlist() {
+    let mut app = on(Page::Home, DESKTOP);
+    click(&mut app, "Past year");
+    assert!(matches!(&app.page, Page::Made(made) if made.title == "Past year"));
+    click(&mut app, "Save as a playlist");
+    assert_eq!(said(&mut app), "Making the playlist…");
+    let messages = act(&app, |window| {
+        window.click("Save as a playlist").expect("it is there");
+    });
+    assert!(messages.is_empty(), "it is being made already");
+    let other = Edit::Create {
+        name: "Another".parse().unwrap(),
+        media: MediaList::one(uri("track", 1)),
+    };
+    let mix = app.keeping.clone().expect("it is being made");
+    for (edit, is_done) in [(other, false), (mix, true)] {
+        let answer = Ok(uri("playlist", 9));
+        let _ = app.update(Message::Menu(Pick::Edited(
+            alex(),
+            edit,
+            String::new(),
+            answer,
+        )));
+        assert_eq!(app.keeping.is_none(), is_done);
+    }
+    let _ = app.update(Message::Choose("sonos:RINCON_4".parse().unwrap()));
+    let before = app.wish;
+    click(&mut app, "Play");
+    assert_ne!(app.wish, before);
+}
+
+#[test]
+fn a_mood_has_playlists_and_nothing_to_play_at_once() {
+    let mut app = on(Page::Home, DESKTOP);
+    click(&mut app, "Chill");
+    assert!(matches!(&app.page, Page::Made(made) if made.kind == "Mood"));
+    act(&app, |window| {
+        assert!(window.find("Good Night Stories").is_ok());
+        assert!(window.find("Play").is_err());
+    });
+    let _ = app.update(Message::Back);
+    assert_eq!(app.page, Page::Home);
+}
+
+#[test]
+fn a_mix_has_the_cover_of_whose_library_is_shown() {
+    let mut app = on(Page::Home, DESKTOP);
+    click(&mut app, "Past year");
+    let Page::Made(made) = app.page.clone() else {
+        panic!("the mix is open");
+    };
+    assert!(app.art_of(&made).is_some());
+    let _ = app.update(Message::View("kids".parse().unwrap()));
+    assert_eq!(app.art_of(&made), None);
 }

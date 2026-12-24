@@ -31,6 +31,7 @@ The web app on a phone:
 - Control Sonos over your own network, with changes from the Sonos app showing up at once
 - Drag songs into another order, in the queue of a Sonos room and in your own playlists
 - Save songs, albums and playlists, and put them into playlists of your own, from a menu on each
+- Find mixes of what you played most, and playlists for a mood
 - Use a different Spotify account per room, with a volume limit where you want one
 - Run as a desktop app, and as a web app for phones and tablets on
   [your own server](docs/server.md)

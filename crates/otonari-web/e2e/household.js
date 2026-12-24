@@ -93,6 +93,10 @@ const page = (kind, items, next = null) => ({ [kind]: { items, next } });
 
 // `Liked songs` has two parts, so that scrolling loads something.
 const answers = {
+  mood: ({ offset }) =>
+    offset
+      ? page("entries", [playlists[0], { ...playlists[1], uri: uri("playlist", 50), title: "The Last One" }])
+      : page("entries", playlists, 10),
   recent_tracks: () => page("tracks", songs),
   top_tracks: () => page("tracks", songs),
   liked_tracks: ({ offset }) =>

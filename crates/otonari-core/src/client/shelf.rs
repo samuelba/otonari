@@ -1,12 +1,12 @@
 //! Lists from somebody's library, kept so that going back is instant.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use super::PLAYS_AT_MOST;
 use crate::catalog::{place_after, rearrange};
 use crate::{
-    Answer, Edit, Entry, Item, MediaKind, MediaUri, Order, Page, PlaylistChange, ProfileId, Query,
-    Step, Within,
+    Answer, Edit, Entry, Item, MediaKind, MediaUri, Mood, Order, Page, Period, PlaylistChange,
+    ProfileId, Query, Step, Within,
 };
 
 /// Older lists are loaded again when they are opened, but shown until then.
@@ -16,15 +16,18 @@ const FRESH_MS: u64 = 5 * 60 * 1000;
 pub const HOME: [Shelf; 4] = [
     Shelf::Recent,
     Shelf::Playlists,
-    Shelf::TopTracks,
+    Shelf::Mix(Period::Months),
     Shelf::TopArtists,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Shelf {
     Recent,
-    TopTracks,
+    /// What was played the most.
+    Mix(Period),
     TopArtists,
+    /// Playlists for a mood.
+    Mood(Mood),
     Liked,
     Albums,
     Playlists,
@@ -45,7 +48,8 @@ impl Shelf {
     pub fn query(&self, offset: u32) -> Query {
         match self.clone() {
             Self::Recent => Query::RecentTracks,
-            Self::TopTracks => Query::TopTracks,
+            Self::Mix(period) => Query::TopTracks { period },
+            Self::Mood(mood) => Query::Mood { mood, offset },
             Self::TopArtists => Query::TopArtists,
             Self::Liked => Query::LikedTracks { offset },
             Self::Albums => Query::SavedAlbums { offset },
@@ -259,7 +263,13 @@ impl Shelves {
                 }
                 list.next = put(&mut list.tracks, offset, page);
             }
-            Ok(Answer::Entries(page)) => list.next = put(&mut list.entries, offset, page),
+            Ok(Answer::Entries(mut page)) => {
+                // Searches repeat themselves.
+                let known = if offset == 0 { &[][..] } else { &list.entries };
+                let mut seen: HashSet<_> = known.iter().map(|entry| entry.uri.clone()).collect();
+                page.items.retain(|entry| seen.insert(entry.uri.clone()));
+                list.next = put(&mut list.entries, offset, page);
+            }
             Ok(_) => {}
             Err(error) => {
                 list.error = Some(error);
@@ -450,6 +460,39 @@ mod tests {
         assert_eq!(list.tracks.len(), 3, "an error hides nothing");
         assert!(shelves.open(&sam, &shelf, 0));
         assert!(shelves.get(None, &shelf).is_none());
+    }
+
+    #[test]
+    fn a_search_that_repeats_itself_shows_everything_once() {
+        let sam: ProfileId = "sam".parse().unwrap();
+        let mut shelves = Shelves::default();
+        let shelf = Shelf::Mood(Mood::Chill);
+        let part = |numbers: &[u32], next| {
+            let entry = |number: &u32| Entry {
+                uri: format!("spotify:playlist:{number:022}").parse().unwrap(),
+                title: number.to_string(),
+                subtitle: String::new(),
+                art_url: None,
+                can_change: false,
+                is_own: None,
+            };
+            Answer::Entries(Page {
+                items: numbers.iter().map(entry).collect(),
+                next,
+                order: None,
+            })
+        };
+        for _ in 0..2 {
+            shelves.open(&sam, &shelf, 0);
+            shelves.loaded(&sam, &shelf, 0, Ok(part(&[1, 2], Some(10))), 0);
+            assert_eq!(shelves.more(&sam, &shelf), Some(10));
+            shelves.loaded(&sam, &shelf, 10, Ok(part(&[2, 3, 3], None)), 0);
+            let list = shelves.get(Some(&sam), &shelf).unwrap();
+            let titles: Vec<_> = list.entries.iter().map(|entry| &*entry.title).collect();
+            assert_eq!(titles, ["1", "2", "3"]);
+            assert!(!shelves.open(&sam, &shelf, FRESH_MS - 1));
+            shelves.outdated(&sam, &shelf);
+        }
     }
 
     #[test]

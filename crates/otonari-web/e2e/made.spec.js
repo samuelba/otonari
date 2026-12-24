@@ -1,0 +1,48 @@
+// Mixes and moods, which Otonari puts together itself.
+import { expect, test } from "@playwright/test";
+import { household, songs } from "./household.js";
+
+const asked = (page) => {
+  const queries = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/ask")) queries.push(request.postDataJSON().query);
+  });
+  return queries;
+};
+
+test("a mix is opened, played and kept as a playlist", async ({ page }) => {
+  const { sent } = await household(page);
+  const queries = asked(page);
+  await page.goto("/");
+  await page.getByRole("link", { name: /Past year/ }).click();
+  await expect(page.getByRole("heading", { name: "Past year" })).toBeVisible();
+  expect(queries).toContainEqual({ ask: "top_tracks", period: "year" });
+  await page.getByRole("button", { name: "Save as a playlist" }).click();
+  await expect(page.getByText("Made the playlist “Top mix: Past year”")).toBeVisible();
+  const media = songs.map(({ uri }) => uri).filter(Boolean);
+  const [{ body }] = sent.filter(({ path }) => path === "/api/edit-playlists");
+  expect(body.edit).toEqual({ type: "create", name: "Top mix: Past year", media });
+
+  await page.getByRole("complementary", { name: "Rooms" }).getByRole("button", { name: /Study/ }).first().click();
+  await page.getByRole("main").getByRole("button", { name: "Play", exact: true }).click();
+  const plays = () => sent.filter(({ body }) => body?.action?.type === "play").map(({ body }) => body.action.media);
+  await expect.poll(plays).toEqual([media]);
+});
+
+test("a mood shows playlists, each once", async ({ page }) => {
+  await household(page);
+  const queries = asked(page);
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Moods" }).getByRole("link", { name: "Road trip" }).click();
+  await expect(page).toHaveURL(/mood\/road_trip$/);
+  await expect.poll(() => queries).toContainEqual({ ask: "mood", mood: "road_trip", offset: 10 });
+  await expect(page.getByRole("main").getByRole("link", { name: /The Last One/ })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: /Sunday Slow/ })).toHaveCount(1);
+  await expect(page.getByRole("main").getByRole("button", { name: "Save as a playlist" })).toHaveCount(0);
+});
+
+test("a mood that does not exist is not found", async ({ page }) => {
+  await household(page);
+  await page.goto("/mood/hangry");
+  await expect(page.getByText("There is nothing here")).toBeVisible();
+});

@@ -64,6 +64,8 @@ impl From<ClientId> for String {
 pub struct Endpoints {
     pub accounts: String,
     pub api: String,
+    /// Where shared links lead.
+    pub open: String,
 }
 
 impl Default for Endpoints {
@@ -71,6 +73,7 @@ impl Default for Endpoints {
         Self {
             accounts: "https://accounts.spotify.com".into(),
             api: "https://api.spotify.com/v1".into(),
+            open: "https://open.spotify.com".into(),
         }
     }
 }
