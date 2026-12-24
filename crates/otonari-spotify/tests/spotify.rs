@@ -13,7 +13,7 @@ use otonari_core::{
     DeviceId, Edit, MediaList, MediaUri, Mood, Period, PlaylistChange, Repeat, SearchResults,
     Status, Step, Volume,
 };
-use otonari_spotify::{Endpoints, Login, Quota, Spotify, SpotifyError, Start, Tokens};
+use otonari_spotify::{Endpoints, Login, Moody, Quota, Spotify, SpotifyError, Start, Tokens};
 use serde_json::{Value, json};
 
 const CLIENT: &str = "0123456789abcdef0123456789abcdef";
@@ -741,7 +741,8 @@ async fn a_mood_starts_with_playlists_by_spotify() {
     let playlist = json!({"uri": uri("playlist", 'p'), "name": "Rain", "owner": {"id": "sam"}});
     let found = json!({"playlists": {"items": [null, playlist], "next": "more"}});
     let (spotify, fake) = start(&[("/search", found), ("/me", json!({"id": "sam"}))]).await;
-    let page = spotify.mood(Mood::Sleep, 0).await.unwrap();
+    let Moody { page, is_whole } = spotify.mood(Mood::Sleep, 0).await.unwrap();
+    assert!(is_whole, "one that is gone does not come back");
     let titles: Vec<_> = page.items.iter().map(|entry| &*entry.title).collect();
     assert_eq!(
         titles,
@@ -754,14 +755,14 @@ async fn a_mood_starts_with_playlists_by_spotify() {
     assert_eq!(page.next, Some(2));
 
     let before = log(&fake).len();
-    let page = spotify.mood(Mood::Sleep, 2).await.unwrap();
+    let page = spotify.mood(Mood::Sleep, 2).await.unwrap().page;
     assert_eq!(page.items.len(), 1);
     let asked = "GET /v1/search?q=sleep&type=playlist&limit=10&offset=2";
     assert_eq!(log(&fake)[before..], [asked]);
 
     let last = json!({"playlists": {"items": [null], "offset": 990, "next": "more"}});
     fake.lock().unwrap().answers.insert("/search", last);
-    let page = spotify.mood(Mood::Sleep, 990).await.unwrap();
+    let page = spotify.mood(Mood::Sleep, 990).await.unwrap().page;
     assert_eq!(page.next, None, "there is an end");
 }
 

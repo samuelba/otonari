@@ -97,12 +97,20 @@ const fn sources(mood: Mood) -> (&'static str, &'static [&'static str]) {
     }
 }
 
+/// Playlists for a mood.
+#[derive(Debug)]
+pub struct Moody {
+    pub page: Page<Entry>,
+    /// `false` when some could not be looked up this time.
+    pub is_whole: bool,
+}
+
 impl Spotify {
     /// The first part starts with playlists by Spotify.
-    pub async fn mood(&self, mood: Mood, offset: u32) -> Result<Page<Entry>, SpotifyError> {
+    pub async fn mood(&self, mood: Mood, offset: u32) -> Result<Moody, SpotifyError> {
         let (text, known) = sources(mood);
         let known = if offset == 0 { known } else { &[] };
-        let (known, found) = tokio::join!(
+        let ((known, is_whole), found) = tokio::join!(
             self.all_by_spotify(known),
             self.playlists_about(text, offset)
         );
@@ -110,11 +118,12 @@ impl Spotify {
         let is_new = |entry: &Entry| known.iter().all(|known| known.uri != entry.uri);
         let found_items = found.items.into_iter().filter(is_new);
         let items = known.iter().cloned().chain(found_items).collect();
-        Ok(Page { items, ..found })
+        let page = Page { items, ..found };
+        Ok(Moody { page, is_whole })
     }
 
-    /// Playlists of Spotify's own, without those that are gone.
-    async fn all_by_spotify(&self, ids: &[&'static str]) -> Vec<Entry> {
+    /// Playlists of Spotify's own, and whether only those are missing that are gone.
+    async fn all_by_spotify(&self, ids: &[&'static str]) -> (Vec<Entry>, bool) {
         let mut asked = JoinSet::new();
         for (place, &id) in ids.iter().enumerate() {
             let Ok(uri) = format!("spotify:playlist:{id}").parse::<MediaUri>() else {
@@ -123,15 +132,22 @@ impl Spotify {
             let spotify = self.clone();
             asked.spawn(async move {
                 let entry = spotify.by_spotify(uri).await;
-                let entry = entry
-                    .inspect_err(|error| tracing::warn!(id, %error, "a playlist is left out"))
-                    .ok()?;
-                Some((place, entry))
+                let entry =
+                    entry.inspect_err(|error| tracing::warn!(id, %error, "a playlist is left out"));
+                (place, entry)
             });
         }
-        let mut found: Vec<_> = asked.join_all().await.into_iter().flatten().collect();
+        let mut found = asked.join_all().await;
         found.sort_by_key(|(place, _)| *place);
-        found.into_iter().map(|(_, entry)| entry).collect()
+        let is_settled = |entry: &Result<_, _>| {
+            matches!(
+                entry,
+                Ok(_) | Err(SpotifyError::Refused { status: 404, .. })
+            )
+        };
+        let is_whole = found.iter().all(|(_, entry)| is_settled(entry));
+        let entries = found.into_iter().filter_map(|(_, entry)| entry.ok());
+        (entries.collect(), is_whole)
     }
 
     pub(crate) async fn by_spotify(&self, uri: MediaUri) -> Result<Entry, SpotifyError> {

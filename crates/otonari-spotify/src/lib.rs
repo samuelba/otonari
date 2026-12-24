@@ -13,6 +13,7 @@ mod wire;
 
 pub use auth::{ClientId, Endpoints, InvalidClientId, Login, Tokens};
 pub use client::Spotify;
+pub use discover::Moody;
 pub use error::SpotifyError;
 pub use library::Account;
 pub use player::Start;

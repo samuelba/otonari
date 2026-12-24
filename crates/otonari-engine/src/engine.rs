@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU16;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,6 +18,7 @@ use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio::task::{AbortHandle, JoinHandle};
 use tokio::time::{Instant, timeout};
 
+use crate::cache::Cache;
 use crate::limit::Limits;
 use crate::local::Local;
 use crate::logins::Logins;
@@ -42,6 +44,8 @@ pub struct Config {
     pub pace: Pace,
     /// Where the speakers are, instead of what the settings say.
     pub network: Option<SonosSettings>,
+    /// Where covers and lists are kept. Everything in there may be deleted. `None` keeps none.
+    pub cache: Option<PathBuf>,
 }
 
 impl Config {
@@ -53,6 +57,7 @@ impl Config {
             local: None,
             pace: Pace::default(),
             network: None,
+            cache: None,
         }
     }
 }
@@ -81,6 +86,7 @@ impl Drop for Background {
 #[derive(Debug)]
 pub(crate) struct Shared {
     pub store: Store,
+    pub cache: Cache,
     pub endpoints: Endpoints,
     pub http: reqwest::Client,
     /// Follows no redirects, so that it only talks to hosts that were checked.
@@ -148,6 +154,7 @@ impl Engine {
         let shared = Arc::new(Shared {
             changed,
             store: config.store,
+            cache: Cache::new(config.cache),
             endpoints: config.spotify,
             http: reqwest::Client::new(),
             pictures,
@@ -179,6 +186,7 @@ impl Engine {
             tokio::spawn(shared.clone().follow_sonos(updates)),
             tokio::spawn(connect::follow(shared.clone())),
             tokio::spawn(save_used_up(shared.store.clone(), shared.quota.changes())),
+            tokio::spawn(shared.cache.clone().tidy()),
         ];
         Ok(Self {
             shared,

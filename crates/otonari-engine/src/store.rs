@@ -103,21 +103,30 @@ pub fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     })
 }
 
+pub fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    replace(path, &serde_json::to_vec_pretty(value)?)
+}
+
 /// Replaces the file in one step, so that a crash leaves the old or the new one. Only its owner can
 /// read it.
-pub fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
+pub fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
     let new = path.with_extension("new");
+    put(&new, content)?.sync_all()?;
+    fs::rename(&new, path)?;
+    path.parent()
+        .map_or(Ok(()), |parent| File::open(parent)?.sync_all())
+}
+
+/// Writes a file that only its owner can read. A crash may damage it.
+pub fn put(path: &Path, content: &[u8]) -> io::Result<File> {
     let mut file = OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
-        .open(&new)?;
-    file.write_all(&serde_json::to_vec_pretty(value)?)?;
-    file.sync_all()?;
-    fs::rename(&new, path)?;
-    path.parent()
-        .map_or(Ok(()), |parent| File::open(parent)?.sync_all())
+        .open(path)?;
+    file.write_all(content)?;
+    Ok(file)
 }
 
 #[cfg(test)]

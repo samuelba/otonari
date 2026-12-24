@@ -6,6 +6,7 @@ mod computer;
 mod fake;
 mod limits;
 mod phones;
+mod restarts;
 mod rooms;
 mod timing;
 mod world;

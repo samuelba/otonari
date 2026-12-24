@@ -39,6 +39,7 @@ async fn run(options: Options, password: &str) -> anyhow::Result<()> {
     }
     let engine = Engine::start(Config {
         network: options.network(),
+        cache: Some(options.data.join("cache")),
         ..Config::new(store)
     })?;
     let server = Server::new(

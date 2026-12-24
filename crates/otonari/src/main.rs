@@ -45,6 +45,10 @@ fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let cli = Cli::parse();
+    let cache = match &cli.data {
+        Some(folder) => Some(folder.join("cache")),
+        None => paths::cache(),
+    };
     let folder = cli.data.or_else(paths::data);
     let folder = folder.context("there is no home folder to keep the settings in")?;
     if let Some(Job::Mcp) = cli.task {
@@ -67,6 +71,7 @@ fn main() -> anyhow::Result<()> {
     let local = (!cli.look_only).then(|| soloist::Config::new("Otonari"));
     let config = Config {
         local: local.flatten(),
+        cache,
         ..Config::new(store)
     };
     let engine = Engine::start(config).context("cannot start")?;

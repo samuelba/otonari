@@ -352,7 +352,7 @@ async fn pictures_come_only_from_speakers_and_spotify() {
     let home = Home::new().await;
     let office = home.world.lock().unwrap().addresses["RINCON_OFFICE"];
     for url in ["/getaa?s=1", &format!("http://{office}/getaa?s=1")] {
-        assert_eq!(home.engine.art(url).await.unwrap(), b"a cover", "{url}");
+        assert_eq!(home.engine.art(url).await.unwrap(), COVER, "{url}");
     }
     let elsewhere = Router::new().fallback(|| async { "secret" });
     let elsewhere = serve(elsewhere).await;

@@ -4,9 +4,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use otonari_core::ProfileId;
+use otonari_core::{Answer, ProfileId, Query};
 use otonari_spotify::{ClientId, Login, Spotify, SpotifyError, Tokens};
-use tokio::task::AbortHandle;
+use tokio::task::{AbortHandle, spawn_blocking};
 use url::Url;
 
 use crate::EngineError;
@@ -166,6 +166,8 @@ impl Shared {
             return Err(EngineError::SameAccount(other.name.clone()));
         }
         new.person_mut(&id)?.spotify_id = Some(account);
+        // First, so that another account never starts with them.
+        self.cache.forget(&id);
         self.store.save_login(&id, &spotify.tokens().borrow())?;
         self.store.save_settings(&new)?;
         *settings = new;
@@ -180,6 +182,7 @@ impl Shared {
         let mut logins = lock(&self.logins);
         logins.waiting.retain(|waiting| waiting.profile != *profile);
         logins.active.remove(profile);
+        self.cache.forget(profile);
         self.store.delete_login(profile)?;
         drop(logins);
         self.cancel_sleep_timers_of(profile);
@@ -200,6 +203,7 @@ impl Shared {
             if logins.is_active(profile, spotify) {
                 tracing::warn!(%profile, "a Spotify login has ended");
                 logins.active.remove(profile);
+                self.cache.forget(profile);
                 if let Err(error) = self.store.delete_login(profile) {
                     tracing::error!(error = &error as &dyn std::error::Error, %profile, "cannot delete a login");
                 }
@@ -208,6 +212,26 @@ impl Shared {
             self.publish_profiles();
         }
         error.into()
+    }
+
+    /// Keeps `answer` for later, unless this login of `profile` is over.
+    pub async fn keep_list(
+        self: &Arc<Self>,
+        profile: &ProfileId,
+        spotify: &Spotify,
+        query: &Query,
+        answer: &Answer,
+    ) {
+        let shared = self.clone();
+        let (profile, spotify) = (profile.clone(), spotify.clone());
+        let (query, answer) = (query.clone(), answer.clone());
+        let kept = spawn_blocking(move || {
+            let logins = lock(&shared.logins);
+            if logins.is_active(&profile, &spotify) {
+                shared.cache.keep_list(&profile, &query, &answer);
+            }
+        });
+        let _ = kept.await;
     }
 
     fn open(&self, client: ClientId, tokens: Tokens) -> Spotify {
