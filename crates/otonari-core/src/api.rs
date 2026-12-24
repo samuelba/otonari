@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{MediaUri, OutputId, ProfileId, Query, Volume};
+use crate::{MediaUri, OutputId, ProfileId, Query, Rearrangement, Volume};
 
 /// To read before an AI agent is let in.
 pub const AGENT_RISK: &str = "Spotify's rules say not to create “an agent or assistant”, and not \
@@ -49,6 +49,21 @@ pub struct Save {
     pub profile: ProfileId,
     pub media: Vec<MediaUri>,
     pub saved: bool,
+}
+
+/// Changes the order of a playlist with the account of `profile`. The answer is a
+/// [`PlaylistVersion`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rearrange {
+    pub profile: ProfileId,
+    pub change: Rearrangement,
+}
+
+/// What the next [`Rearrangement`] has to name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaylistVersion {
+    pub version: String,
 }
 
 /// What the settings show besides people and rooms.

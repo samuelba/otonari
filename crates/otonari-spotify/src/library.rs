@@ -1,12 +1,12 @@
 //! Search, the account's library, and what is inside albums, artists and playlists.
 
-use otonari_core::{Entry, Item, MediaKind, MediaUri, Page, SearchResults};
+use otonari_core::{Entry, Item, MediaKind, MediaUri, Order, Page, Rearrangement, SearchResults};
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::client::Call;
-use crate::wire::{Collection, Paging, Row, Saved, Track};
+use crate::wire::{Collection, Paging, Rights, Row, Saved, Track, Versioned};
 use crate::{Spotify, SpotifyError};
 
 /// The most Spotify returns per request.
@@ -127,8 +127,15 @@ impl Spotify {
         match of.kind() {
             MediaKind::Playlist => {
                 let path = format!("/playlists/{id}/items");
-                let page = self.list(&path, PLAYLIST_LIMIT, offset).await?;
-                Ok(page.page(Row::playable))
+                let list = self.list(&path, PLAYLIST_LIMIT, offset);
+                let (list, version) = if offset == 0 {
+                    tokio::join!(list, self.version_to_change(id))
+                } else {
+                    (list.await, None)
+                };
+                let (page, places) = list?.placed(Row::playable);
+                let order = Some(Order { places, version });
+                Ok(Page { order, ..page })
             }
             MediaKind::Album => {
                 let path = format!("/albums/{id}/tracks");
@@ -215,6 +222,33 @@ impl Spotify {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Puts a track of a playlist somewhere else. Returns the new version of the playlist.
+    pub async fn rearrange(&self, change: &Rearrangement) -> Result<String, SpotifyError> {
+        let playlist = &change.playlist;
+        if playlist.kind() != MediaKind::Playlist {
+            return Err(SpotifyError::Unsupported(playlist.kind()));
+        }
+        let path = format!("/playlists/{}/items", playlist.id());
+        let call = Call::new(Method::PUT, path).body(json!({
+            "range_start": change.position,
+            "insert_before": change.before,
+            "snapshot_id": change.version,
+        }));
+        let Versioned { snapshot_id } = self.fetch(call).await?;
+        Ok(snapshot_id)
+    }
+
+    /// The version of a playlist that this account may change. Its tracks can be shown without
+    /// knowing that.
+    async fn version_to_change(&self, id: &str) -> Option<String> {
+        let call = Call::get(format!("/playlists/{id}"))
+            .query("fields", "snapshot_id,collaborative,owner.id");
+        let (rights, account) = tokio::join!(self.fetch::<Rights>(call), self.account_id());
+        let rights = rights.ok()?;
+        let is_allowed = rights.collaborative || account.is_ok_and(|id| rights.owner.id == id);
+        is_allowed.then_some(rights.snapshot_id)
     }
 
     async fn list(&self, path: &str, limit: u32, offset: u32) -> Result<Paging, SpotifyError> {

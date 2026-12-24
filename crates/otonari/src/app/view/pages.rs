@@ -9,7 +9,8 @@ use otonari_core::{Action, Entry, Item, MediaKind, OutputId, PlayMode};
 use otonari_design::{radius, space as gap};
 
 use super::super::icon::Icon;
-use super::super::{App, Message, Page, SEARCH, art, widget};
+use super::super::sortable::sortable;
+use super::super::{App, CONTENT, Message, Page, SEARCH, art, widget};
 use super::lists::Track;
 use super::{Layout, View};
 
@@ -331,7 +332,7 @@ impl App {
             clear
         ]
         .align_y(Alignment::Center);
-        column![head, self.queue_rows(self.width())]
+        column![head, self.queue_rows(CONTENT, self.width())]
             .spacing(gap::L)
             .into()
     }
@@ -349,7 +350,8 @@ impl App {
         (*room == self.leader()?.id).then_some(error)
     }
 
-    pub(super) fn queue_rows(&self, width: f32) -> View<'_> {
+    /// Its rows, `width` wide, in the list that scrolls as `inside`.
+    pub(super) fn queue_rows(&self, inside: &'static str, width: f32) -> View<'_> {
         let look = self.look;
         let Some(room) = self.leader() else {
             return widget::note("No room is chosen.", look);
@@ -384,6 +386,10 @@ impl App {
             Some(self.track_with(track, extras, width))
         });
         let coming = queue.on_their_way().map(|text| widget::note(text, look));
-        Column::with_children(rows.chain(coming)).into()
+        if !queue.can_rearrange() {
+            return Column::with_children(rows.chain(coming)).into();
+        }
+        let scroll = move |by| Message::Scroll(inside, by);
+        sortable(rows, look, queue.version, Message::MoveInQueue, scroll)
     }
 }

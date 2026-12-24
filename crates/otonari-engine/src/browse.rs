@@ -1,6 +1,6 @@
 //! Answers questions about Spotify and the libraries of the household.
 
-use otonari_core::{Answer, MediaUri, Page, ProfileId, Query};
+use otonari_core::{Answer, MediaUri, Page, ProfileId, Query, Rearrangement};
 use otonari_spotify::{Period, Spotify, SpotifyError};
 
 use crate::EngineError;
@@ -25,10 +25,25 @@ impl Engine {
         let done = spotify.set_saved(media, saved).await;
         done.map_err(|error| self.shared.failed(profile, &spotify, error))
     }
+
+    /// Changes the order of a playlist with the account of `profile`. Returns its new version.
+    pub async fn rearrange(
+        &self,
+        profile: &ProfileId,
+        change: &Rearrangement,
+    ) -> Result<String, EngineError> {
+        let spotify = self.spotify(profile)?;
+        let done = spotify.rearrange(change).await;
+        done.map_err(|error| self.shared.failed(profile, &spotify, error))
+    }
 }
 
 async fn answer(spotify: &Spotify, query: &Query) -> Result<Answer, SpotifyError> {
-    let whole = |items| Page { items, next: None };
+    let whole = |items| Page {
+        items,
+        next: None,
+        order: None,
+    };
     Ok(match query {
         Query::Search { text, offset } => Answer::Found(spotify.search(text, *offset).await?),
         Query::LikedTracks { offset } => Answer::Tracks(spotify.liked_tracks(*offset).await?),
@@ -39,6 +54,7 @@ async fn answer(spotify: &Spotify, query: &Query) -> Result<Answer, SpotifyError
         Query::TopArtists => Answer::Entries(Page {
             items: spotify.top_artists(Period::default()).await?,
             next: None,
+            order: None,
         }),
         Query::Tracks { of, offset } => Answer::Tracks(spotify.tracks(of, *offset).await?),
         Query::ArtistAlbums { artist, offset } => {

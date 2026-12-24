@@ -284,6 +284,58 @@ async fn a_rooms_queue_can_be_read_and_changed() {
 }
 
 #[tokio::test]
+async fn a_song_moves_within_a_rooms_queue() {
+    let home = Home::set_up().await;
+    home.play(BEDROOM, &uri("track", 'a'), None).await.unwrap();
+    home.queue(BEDROOM, "kids", PlayMode::Last).await.unwrap();
+    let version = home.engine.queue(&output(BEDROOM)).await.unwrap().version;
+    let songs = || {
+        home.world.lock().unwrap().rooms["RINCON_BEDROOM"]
+            .queue
+            .clone()
+    };
+    let before = songs();
+    let go = Action::MoveInQueue {
+        position: 2.try_into().unwrap(),
+        before: 1.try_into().unwrap(),
+        version,
+    };
+    home.execute(BEDROOM, go.clone()).await.unwrap();
+    assert_eq!(songs(), [before[1].clone(), before[0].clone()]);
+    assert!(home.execute(BEDROOM, go).await.is_err());
+}
+
+#[tokio::test]
+async fn a_playlist_is_rearranged_by_whoever_owns_it() {
+    let home = Home::set_up().await;
+    let of: otonari_core::MediaUri = uri("playlist", 'p').parse().unwrap();
+    for (who, expected) in [("sam", Some("v1")), ("kids", None)] {
+        let query = Query::Tracks {
+            of: of.clone(),
+            offset: 0,
+        };
+        let answer = home.engine.ask(&profile(who), &query).await.unwrap();
+        let Answer::Tracks(page) = answer else {
+            panic!("{answer:?}")
+        };
+        assert_eq!(page.order.unwrap().version.as_deref(), expected);
+    }
+    home.log();
+    let change = Rearrangement {
+        playlist: of,
+        position: 1,
+        before: 0,
+        version: "v1".into(),
+    };
+    let version = home.engine.rearrange(&profile("sam"), &change).await;
+    assert_eq!(version.unwrap(), "v2");
+    assert_eq!(
+        home.log(),
+        ["sam: /playlists/pppppppppppppppppppppp/items?"]
+    );
+}
+
+#[tokio::test]
 async fn pictures_come_only_from_speakers_and_spotify() {
     let home = Home::new().await;
     let office = home.world.lock().unwrap().addresses["RINCON_OFFICE"];

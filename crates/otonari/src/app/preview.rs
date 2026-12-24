@@ -5,11 +5,12 @@ use iced::widget::image::Handle;
 use iced::{Color, Size, mouse};
 use iced_test::core::renderer::Headless;
 use iced_test::runtime::user_interface::{Cache, UserInterface};
+use iced_test::simulator::Simulator;
 use otonari_core::api::SonosAccount;
 use otonari_core::client::Shelf;
 use otonari_core::{
-    Answer, Entry, Event, Item, LocalPlayer, LocalStage, MediaUri, Output, OutputId, Page as Part,
-    Playback, Profile, Queue, Repeat, SearchResults, State, Status, Volume,
+    Answer, Entry, Event, Item, LocalPlayer, LocalStage, MediaUri, Order, Output, OutputId,
+    Page as Part, Playback, Profile, Queue, Repeat, SearchResults, State, Status, Volume,
 };
 use otonari_design::Scheme;
 
@@ -70,7 +71,7 @@ fn entry(kind: &str, number: usize, title: &str, subtitle: &str) -> Entry {
     }
 }
 
-fn playlists() -> Vec<Entry> {
+pub fn playlists() -> Vec<Entry> {
     vec![
         entry("playlist", 1, "Sunday Morning", "Alex"),
         entry("playlist", 2, "Good Night Stories", "Alex"),
@@ -199,8 +200,29 @@ pub fn demo(scheme: Scheme, size: Size) -> App {
     app.setup.client_id = Some("0123456789abcdef0123456789abcdef".to_owned());
     let _ = app.update(Message::Told(household()));
     let alex = "alex".parse().unwrap();
-    let tracks = |items| Answer::Tracks(Part { items, next: None });
-    let entries = |items| Answer::Entries(Part { items, next: None });
+    let tracks = |items| {
+        Answer::Tracks(Part {
+            items,
+            next: None,
+            order: None,
+        })
+    };
+    let entries = |items| {
+        Answer::Entries(Part {
+            items,
+            next: None,
+            order: None,
+        })
+    };
+    let own = |items: Vec<Item>| {
+        let places = (0..).take(items.len()).collect();
+        let version = Some("v1".to_owned());
+        Answer::Tracks(Part {
+            items,
+            next: None,
+            order: Some(Order { places, version }),
+        })
+    };
     let artists = vec![
         entry("artist", 1, "Mira Halden", ""),
         entry("artist", 2, "Harbour Choir", ""),
@@ -213,7 +235,7 @@ pub fn demo(scheme: Scheme, size: Size) -> App {
         (Shelf::Liked, tracks(songs())),
         (Shelf::Playlists, entries(playlists())),
         (Shelf::TopArtists, entries(artists)),
-        (Shelf::of(&uri("playlist", 1)), tracks(songs())),
+        (Shelf::of(&uri("playlist", 1)), own(songs())),
     ];
     for (shelf, answer) in shelves {
         app.shelves.open(&alex, &shelf, 0);
@@ -238,20 +260,19 @@ fn on(page: Page, scheme: Scheme, size: Size) -> App {
 }
 
 /// The headless renderer is not safe to use from several tests at once.
-static RENDERER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub static RENDERER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Draws the window, and says what a click on the text `on` asks for.
-fn draw(app: &mut App, name: &str, on: Option<&str>) -> Vec<Message> {
+/// Fills in the covers.
+pub fn paint(app: &mut App) {
     for key in app.pictures() {
         let picture = picture(&key.0);
         app.covers.insert(key, Some(picture));
     }
-    let _one_at_a_time = RENDERER
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut simulator =
-        iced_test::simulator::Simulator::with_size(super::widget::settings(), app.size, app.view());
-    let snapshot = simulator.snapshot(&app.theme).expect("the window draws");
+}
+
+/// Draws the window, and keeps the picture if somebody wants to look at it.
+pub fn save(window: &mut Simulator<'_, Message>, app: &App, name: &str) {
+    let snapshot = window.snapshot(&app.theme).expect("the window draws");
     if let Some(folder) = std::env::var_os("OTONARI_PREVIEW") {
         let path = std::path::Path::new(&folder).join(name);
         assert!(
@@ -259,6 +280,16 @@ fn draw(app: &mut App, name: &str, on: Option<&str>) -> Vec<Message> {
             "{name} looks different now: remove the old picture first"
         );
     }
+}
+
+/// Draws the window, and says what a click on the text `on` asks for.
+fn draw(app: &mut App, name: &str, on: Option<&str>) -> Vec<Message> {
+    paint(app);
+    let _one_at_a_time = RENDERER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut simulator = Simulator::with_size(super::widget::settings(), app.size, app.view());
+    save(&mut simulator, app, name);
     if let Some(label) = on {
         simulator.click(label).expect("the text is there");
     }

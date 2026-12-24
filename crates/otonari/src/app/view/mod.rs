@@ -112,13 +112,7 @@ impl App {
         let content = container(content)
             .padding(Padding::new(margin).bottom(gap::XXL))
             .width(Length::Fill);
-        iced::widget::scrollable(content)
-            .id(CONTENT)
-            .direction(widget::thin())
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(move |theme, status| self.look.scroll(theme, status))
-            .into()
+        widget::scroll_named(CONTENT, content, self.look)
     }
 
     fn places(&self) -> Vec<(Icon, &'static str, Page, bool)> {

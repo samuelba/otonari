@@ -7,7 +7,7 @@ use otonari_core::{Action, MediaKind, OutputId, Repeat};
 use otonari_design::{radius, space as gap};
 
 use super::super::icon::Icon;
-use super::super::{App, Message, Page, art, now_ms, widget};
+use super::super::{App, BESIDE, Message, Page, art, now_ms, widget};
 use super::{Layout, View};
 
 const BAR: f32 = 88.0;
@@ -308,10 +308,14 @@ impl App {
         .align_y(Alignment::Center);
         let queue = has_queue.then(|| {
             let width = self.size.width * 0.45 - margin - gap::XL;
-            let rows = container(self.queue_rows(width)).padding(Padding::ZERO.right(gap::L));
-            column![widget::heading("Queue", look), widget::scroll(rows, look)]
-                .spacing(gap::M)
-                .width(Length::FillPortion(45))
+            let rows =
+                container(self.queue_rows(BESIDE, width)).padding(Padding::ZERO.right(gap::L));
+            column![
+                widget::heading("Queue", look),
+                widget::scroll_named(BESIDE, rows, look)
+            ]
+            .spacing(gap::M)
+            .width(Length::FillPortion(45))
         });
         let content = row![
             container(player)

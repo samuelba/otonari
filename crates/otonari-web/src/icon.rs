@@ -47,6 +47,7 @@ icons! {
     PlayNext => "list-start",
     PlayLast => "list-end",
     More => "ellipsis",
+    Grip => "grip-vertical",
     Remove => "x",
     Delete => "trash-2",
     Plus => "plus",

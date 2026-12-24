@@ -94,7 +94,13 @@ const answers = {
   playlists: () => page("entries", playlists),
   top_artists: () => page("entries", artists),
   saved_albums: () => page("entries", albums),
-  tracks: () => page("tracks", songs),
+  // Only `Sunday Slow` belongs to Alex. Its fifth song is one that nothing can play.
+  tracks: ({ of }) => ({
+    tracks: {
+      ...page("tracks", songs).tracks,
+      order: { places: [0, 1, 2, 3, 5, 6, 7], version: of === uri("playlist", 1) ? "first" : undefined },
+    },
+  }),
   artist_albums: () => page("entries", albums),
   are_saved: ({ media }) => ({ saved: media.map(() => true) }),
   search: ({ text }) => ({
@@ -111,7 +117,7 @@ const picture = (url) => {
 };
 
 // Answers for the server. Returns what the page asked for, and a way to tell it something.
-export async function household(page, { first = snapshot(), setup = {}, refuse } = {}) {
+export async function household(page, { first = snapshot(), setup = {}, queue = {}, refuse } = {}) {
   const sent = [];
   let socket;
   await page.routeWebSocket("**/api/events", (route) => {
@@ -129,7 +135,7 @@ export async function household(page, { first = snapshot(), setup = {}, refuse }
       case "/api/art":
         return route.fulfill({ contentType: "image/svg+xml", body: picture(url.searchParams.get("url")) });
       case "/api/queue":
-        return json({ items: songs, current: 1, version: 7, read_only: false });
+        return json({ items: songs, current: 1, version: 7, read_only: false, ...queue });
       case "/api/ask":
         return json(answers[body.query.ask](body.query));
       case "/api/setup":
@@ -152,8 +158,9 @@ export async function household(page, { first = snapshot(), setup = {}, refuse }
         ]);
     }
     sent.push({ path: url.pathname, body });
-    const error = refuse?.(body);
-    return error ? json({ error }, 502) : route.fulfill({ status: 204 });
+    const error = await refuse?.(body);
+    if (error) return json({ error }, 502);
+    return url.pathname === "/api/rearrange" ? json({ version: "second" }) : route.fulfill({ status: 204 });
   });
   return { sent, tell: (event) => socket.send(JSON.stringify(event)), drop: () => socket.close() };
 }

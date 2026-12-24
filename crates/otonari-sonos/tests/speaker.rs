@@ -152,6 +152,14 @@ async fn answer(
             fake.queue.drain(first..first + position("NumberOfTracks"));
             let _ = write!(answer, "<NewUpdateID>{}</NewUpdateID>", fake.version);
         }
+        "ReorderTracksInQueue" => {
+            assert_eq!(position("NumberOfTracks"), 1);
+            let (from, before) = (position("StartingIndex"), position("InsertBefore"));
+            let moved = fake.queue[from - 1].clone();
+            fake.queue.insert(before - 1, moved);
+            fake.queue
+                .remove(if before < from { from } else { from - 1 });
+        }
         "RemoveAllTracksFromQueue" => {
             fake.queue.clear();
             let late = fake.after_clearing.take().map(ToOwned::to_owned);
@@ -677,6 +685,26 @@ async fn a_queue_can_be_read_and_changed() {
             "Play"
         ]
     );
+}
+
+#[tokio::test]
+async fn a_track_moves_within_the_queue() {
+    let (speaker, fake) = start(0, 0).await;
+    speaker
+        .enqueue(&media(4), &account(TOKEN), PlayMode::Last)
+        .await
+        .unwrap();
+    for (position, before, after) in [(4, 1, "dabc"), (1, 5, "abcd"), (1, 3, "bacd")] {
+        let version = speaker.list_queue().await.unwrap().version;
+        speaker
+            .move_in_queue(position, before, version)
+            .await
+            .unwrap();
+        assert_eq!(letters(&fake), after);
+        let outdated = speaker.move_in_queue(position, before, version).await;
+        assert!(matches!(outdated, Err(SpeakerError::QueueChanged)));
+        assert_eq!(letters(&fake), after);
+    }
 }
 
 #[tokio::test]

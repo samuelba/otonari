@@ -119,6 +119,7 @@ async fn nothing_private_is_told_without_the_password() {
         (Method::POST, "/api/command"),
         (Method::POST, "/api/ask"),
         (Method::POST, "/api/save"),
+        (Method::POST, "/api/rearrange"),
         (Method::POST, "/api/setup"),
         (Method::POST, "/api/agent-key"),
         (Method::POST, "/api/sonos-accounts"),
@@ -401,6 +402,13 @@ async fn problems_are_told_as_sentences() {
     let save = json!({"profile": "sam", "media": [track], "saved": true});
     assert_eq!(
         site.post(&session, "/api/save", save).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let playlist = "spotify:playlist:0000000000000000000001";
+    let change = json!({"playlist": playlist, "position": 1, "before": 0, "version": "v1"});
+    let rearrange = json!({"profile": "sam", "change": change});
+    assert_eq!(
+        site.post(&session, "/api/rearrange", rearrange).await.0,
         StatusCode::NOT_FOUND
     );
 }

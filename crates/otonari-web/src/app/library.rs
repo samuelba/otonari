@@ -1,10 +1,12 @@
 //! What Spotify knows: lists, searches, the queue and what is saved.
 
+use std::num::NonZeroU32;
+
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use otonari_core::api::{Ask, Save};
+use otonari_core::api::{Ask, PlaylistVersion, Rearrange, Save};
 use otonari_core::client::Shelf;
-use otonari_core::{Answer, MediaKind, MediaUri, OutputId, ProfileId, Query, Queue};
+use otonari_core::{Action, Answer, MediaKind, MediaUri, OutputId, ProfileId, Query, Queue};
 
 use super::App;
 use crate::api;
@@ -49,6 +51,38 @@ impl App {
             let now = self.now_ms();
             self.shelves
                 .update(|shelves| shelves.loaded(&viewer, &shelf, offset, answer, now));
+        });
+    }
+
+    /// Puts a track of a playlist in front of another one.
+    pub fn rearrange(self, shelf: Shelf, from: usize, before: usize) {
+        let Some(profile) = self.viewer.get_untracked() else {
+            return;
+        };
+        let change = self
+            .shelves
+            .try_update(|shelves| shelves.rearrange(&profile, &shelf, from, before));
+        let mut next = change.flatten();
+        spawn_local(async move {
+            while let Some(change) = next.take() {
+                let ask = Rearrange {
+                    profile: profile.clone(),
+                    change,
+                };
+                let answer = api::post::<PlaylistVersion>("/api/rearrange", &ask).await;
+                let (version, error) = match self.noted(answer) {
+                    Ok(PlaylistVersion { version }) => (Some(version), None),
+                    Err(error) => (None, Some(error)),
+                };
+                let after = self
+                    .shelves
+                    .try_update(|shelves| shelves.rearranged(&profile, &shelf, version));
+                next = after.flatten();
+                if let Some(error) = error {
+                    self.say(error);
+                    self.open(shelf.clone());
+                }
+            }
         });
     }
 
@@ -119,7 +153,8 @@ impl App {
         let playing = Memo::new(move |_| self.playing());
         Effect::new(move |_| {
             self.queue_changes.track();
-            playing.track();
+            // Only tracking it would leave it without a value to compare the next one with.
+            playing.get();
             self.load_queue(room.get());
         });
     }
@@ -146,6 +181,35 @@ impl App {
                 queue => self.queue.set(Some((output, queue))),
             }
         });
+    }
+
+    /// Puts a row of the queue in front of another one.
+    pub fn move_in_queue(self, from: usize, before: usize) {
+        let place = |row: usize| NonZeroU32::new(u32::try_from(row).ok()?.checked_add(1)?);
+        let Some((position, before)) = place(from).zip(place(before)) else {
+            return;
+        };
+        let moved = self.queue.with_untracked(|shown| {
+            let (room, Ok(queue)) = shown.as_ref()? else {
+                return None;
+            };
+            let after = queue
+                .can_rearrange()
+                .then(|| queue.rearranged(position, before));
+            Some((room.clone(), queue.version, after.flatten()?))
+        });
+        let Some((room, version, after)) = moved else {
+            return;
+        };
+        // An answer that is on its way still has the old order.
+        self.queue_asked.update_value(|asked| *asked += 1);
+        self.queue.set(Some((room.clone(), Ok(after))));
+        let action = Action::MoveInQueue {
+            position,
+            before,
+            version,
+        };
+        self.execute(room, action);
     }
 
     pub fn load_queue_again(self) {

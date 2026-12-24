@@ -7,7 +7,7 @@ use reqwest::header::CONTENT_LENGTH;
 use reqwest::{Method, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, OnceCell, watch};
 use tokio::time::{Instant, sleep};
 
 use crate::error::check;
@@ -30,6 +30,8 @@ struct Session {
     tokens: watch::Sender<Tokens>,
     refreshing: Mutex<()>,
     blocked: StdMutex<Option<Block>>,
+    /// The ID of the account, once it was needed.
+    account: OnceCell<String>,
 }
 
 /// Spotify asked to wait, so it is left alone until then.
@@ -86,7 +88,17 @@ impl Spotify {
             tokens: watch::Sender::new(tokens),
             refreshing: Mutex::new(()),
             blocked: StdMutex::new(None),
+            account: OnceCell::new(),
         }))
+    }
+
+    pub(crate) async fn account_id(&self) -> Result<&str, SpotifyError> {
+        let ask = async || Ok(self.account().await?.id);
+        self.0
+            .account
+            .get_or_try_init(ask)
+            .await
+            .map(String::as_str)
     }
 
     /// Whether both came from the same login.

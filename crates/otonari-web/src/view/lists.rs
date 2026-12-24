@@ -5,6 +5,7 @@ use leptos_router::components::A;
 use otonari_core::client::{List, Shelf, time};
 use otonari_core::{Entry, Item, MediaKind, PlayMode};
 
+use super::sort::{Grip, Sorter};
 use crate::app::{Offer, use_app};
 use crate::icon::{Glyph, Icon};
 use crate::prefs;
@@ -32,6 +33,28 @@ pub fn Contents(#[prop(into)] shelf: Signal<Shelf>) -> impl IntoView {
             .unwrap_or_default()
     };
     let mark = read(Mark::of);
+    let can_sort = Memo::new(move |_| {
+        let viewer = app.viewer.get();
+        let shelves = app.shelves.read();
+        shelf.with(|shelf| {
+            let list = shelves.get(viewer.as_ref(), shelf);
+            list.is_some_and(List::can_rearrange)
+        })
+    });
+    let put = move |from, before| app.rearrange(shelf.get_untracked(), from, before);
+    let sorter = Sorter::new(can_sort.into(), put);
+    let edition = Memo::new(move |_| {
+        let viewer = app.viewer.get();
+        let shelf = shelf.get();
+        let shelves = app.shelves.read();
+        let edition = shelves.get(viewer.as_ref(), &shelf).map(List::edition);
+        (viewer, shelf, edition)
+    });
+    Effect::new(move |_| {
+        // The held row may be another song now.
+        edition.get();
+        sorter.let_go();
+    });
     let tracks = move || {
         let list = list();
         list.tracks.into_iter().enumerate().collect::<Vec<_>>()
@@ -42,12 +65,13 @@ pub fn Contents(#[prop(into)] shelf: Signal<Shelf>) -> impl IntoView {
         _ => app.open(shelf.get_untracked()),
     };
     view! {
-        <ol class="tracks">
+        <ol class="tracks" class:sorting=move || sorter.is_sorting() node_ref=sorter.list>
             <For each=tracks key=|(index, item)| (*index, item.uri.clone()) let((index, item))>
                 <Track
                     item
                     number=index + 1
                     press=move || app.play_from(&shelf.get_untracked(), index)
+                    sorter
                 />
             </For>
         </ol>
@@ -109,8 +133,12 @@ pub fn Track(
     item: Item,
     #[prop(optional)] number: Option<usize>,
     press: impl Fn() + 'static,
+    #[prop(optional)] sorter: Option<Sorter>,
 ) -> impl IntoView {
     let app = use_app();
+    let place = sorter
+        .zip(number)
+        .map(|(sorter, number)| (sorter, number - 1));
     let uri = item.uri.clone();
     let playing = item.uri.clone();
     let current = Memo::new(move |_| playing.is_some() && app.playing() == playing);
@@ -133,11 +161,12 @@ pub fn Track(
                     label=format!("More for {}", offer.item.title)
                     press=move || app.offer.set(Some(offer.clone()))
                 />
+                {place.map(|(sorter, row)| view! { <Grip sorter row title=item.title.clone()/> })}
             </span>
         }
     });
     let disabled = item.uri.is_none();
-    view! { <Row item number current disabled press>{extras}</Row> }
+    view! { <Row item number current disabled press place>{extras}</Row> }
 }
 
 #[component]
@@ -147,8 +176,19 @@ pub fn Row(
     #[prop(into)] current: Signal<bool>,
     disabled: bool,
     press: impl Fn() + 'static,
+    /// The list it can be moved in, and which row of it this is.
+    place: Option<(Sorter, usize)>,
     children: Children,
 ) -> impl IntoView {
+    let shift = move || place.and_then(|(sorter, row)| sorter.shift(row));
+    let is_held = move || place.is_some_and(|(sorter, row)| sorter.is_held(row));
+    let sort = move |act: fn(Sorter, &web_sys::PointerEvent)| {
+        move |event: web_sys::PointerEvent| {
+            if let Some((sorter, _)) = place {
+                act(sorter, &event);
+            }
+        }
+    };
     let mark = move || {
         let number = number?;
         Some(view! {
@@ -163,7 +203,27 @@ pub fn Row(
     };
     let is_current = move || current.get().then_some("true");
     view! {
-        <li class="track" class:current=current aria-current=is_current>
+        <li
+            class="track"
+            class:current=current
+            class:held=is_held
+            style:transform=shift
+            aria-current=is_current
+            on:pointerdown=move |event| {
+                if let Some((sorter, row)) = place {
+                    sorter.down(row, &event);
+                }
+            }
+            on:pointermove=sort(Sorter::moved)
+            on:pointerup=sort(Sorter::up)
+            on:pointercancel=sort(|sorter, _| sorter.let_go())
+            on:dragstart=|event| event.prevent_default()
+            on:click:capture=move |event| {
+                if let Some((sorter, _)) = place {
+                    sorter.clicked(&event);
+                }
+            }
+        >
             <button type="button" class="line" disabled=disabled on:click=move |_| press()>
                 {mark()}
                 <Cover url=item.art_url/>

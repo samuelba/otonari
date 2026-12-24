@@ -7,7 +7,8 @@ use otonari_core::{Entry, Item, MediaKind, PlayMode};
 use otonari_design::{radius, space as gap};
 
 use super::super::icon::Icon;
-use super::super::{App, Message, Page, art, widget};
+use super::super::sortable::sortable;
+use super::super::{App, CONTENT, Message, Page, art, widget};
 use super::View;
 
 const COVER: f32 = 42.0;
@@ -37,7 +38,15 @@ impl App {
                 current: self.is_playing(item.uri.as_ref()),
             })
         });
-        column![Column::with_children(rows), self.rest_of(shelf, list)].into()
+        let rows: View<'a> = if list.can_rearrange() {
+            let shelf = shelf.clone();
+            let put = move |from, before| Message::Rearrange(shelf.clone(), from, before);
+            let scroll = |by| Message::Scroll(CONTENT, by);
+            sortable(rows, self.look, list.edition(), put, scroll)
+        } else {
+            Column::with_children(rows).into()
+        };
+        column![rows, self.rest_of(shelf, list)].into()
     }
 
     /// A track by itself: only it plays.

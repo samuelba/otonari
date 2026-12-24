@@ -252,11 +252,11 @@ fn a_queue_that_does_not_load_says_so() {
     let mut app = app();
     let id = room("RINCON_1");
     let failed = Err("No answer".to_owned());
-    let _ = app.update(Message::QueueLoaded(id.clone(), failed.clone()));
+    let _ = app.update(Message::QueueLoaded(0, id.clone(), failed.clone()));
     assert!(app.queue().is_some(), "the old one is better than nothing");
     assert!(app.toast.take().is_some());
     app.queue = None;
-    let _ = app.update(Message::QueueLoaded(id.clone(), failed.clone()));
+    let _ = app.update(Message::QueueLoaded(0, id.clone(), failed.clone()));
     assert_eq!(app.queue, Some((id, failed)));
 }
 

@@ -39,6 +39,7 @@ html {
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
   scrollbar-color: var(--surface-3) transparent;
+  scroll-padding-bottom: var(--below);
 }
 
 body {
@@ -800,6 +801,45 @@ main section > h2 {
   display: none;
 }
 
+/* Fingers drag here instead of scrolling. */
+.grip {
+  width: 32px;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.sorting {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sorting,
+.sorting button {
+  cursor: grabbing;
+}
+
+.sorting .track:not(.held) {
+  transition: transform 120ms ease-out;
+}
+
+.track.held {
+  position: relative;
+  z-index: 1;
+  background: var(--surface-3);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+}
+
+.sorting .extras {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sorting .track:not(.held) {
+    transition: none;
+  }
+}
+
 @container (width >= 640px) {
   .track .album {
     display: block;
@@ -811,6 +851,15 @@ main,
   container-type: inline-size;
 }
 
+/* Two buttons at the end leave little room on a phone. */
+@media (hover: none) {
+  @container (width < 480px) {
+    .track:has(.grip) .number {
+      display: none;
+    }
+  }
+}
+
 @media (hover: hover) {
   .track {
     position: relative;
@@ -818,6 +867,10 @@ main,
 
   .track:hover {
     background: var(--surface-2);
+  }
+
+  .sorting .track:hover:not(.held) {
+    background: none;
   }
 
   .extras {

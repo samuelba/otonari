@@ -111,7 +111,7 @@ test("a song of a playlist says where it is", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: /Sunday Slow/ }).click();
   await expect(page.getByRole("heading", { name: "Sunday Slow" })).toBeVisible();
-  await page.getByRole("main").getByRole("button", { name: /Rain on the Awning/ }).click();
+  await page.getByRole("main").getByRole("button", { name: /Rain on the Awning Ada Voss/ }).click();
   await expect.poll(() => commands(sent).length).toBe(1);
   expect(commands(sent)[0].action.within).toEqual({ of: uri("playlist", 1), position: 3, length: 7 });
   await page.reload();

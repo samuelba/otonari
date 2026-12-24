@@ -1,5 +1,6 @@
 //! What happens when something is pressed or reported.
 
+use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use iced::keyboard::{self, Key, key::Named};
@@ -8,7 +9,7 @@ use iced::{Task, window};
 use otonari_core::client::{HOME, Shelf, foresee, outcome};
 use otonari_core::{
     Action, Answer, Event, MediaKind, MediaUri, OutputId, PlayMode, Playback, Profile, ProfileId,
-    Query, Status, Volume,
+    Query, Queue, Rearrangement, Status, Volume,
 };
 
 use super::art::{self, Key as CoverKey};
@@ -32,6 +33,7 @@ impl App {
                 | Message::VolumeMoved(..)
                 | Message::VolumeSent(..)
                 | Message::Seeking(_)
+                | Message::Scroll(..)
                 | Message::Released
                 | Message::Resized(_)
         );
@@ -93,6 +95,10 @@ impl App {
             },
             Message::PlayPause => return self.play_pause(),
             Message::Do(output, action) => return self.execute(output, action),
+            Message::MoveInQueue(from, before) => return self.move_in_queue(from, before),
+            Message::Rearrange(shelf, from, before) => return self.rearrange(&shelf, from, before),
+            Message::Rearranged(who, list, done) => return self.rearranged(&who, &list, done),
+            Message::Scroll(list, y) => return scroll(list, y),
             Message::Done(command, done) => {
                 let settled = self.presses.settle(&self.state, command, done.is_ok());
                 if let Some(event) = settled {
@@ -117,10 +123,7 @@ impl App {
                 }
                 return self.seek_released();
             }
-            Message::QueueLoaded(output, queue) => match queue {
-                Err(error) if self.queue().is_some() => self.say(error),
-                queue => self.queue = Some((output, queue)),
-            },
+            Message::QueueLoaded(moves, output, queue) => self.know_queue(moves, output, queue),
             Message::Hearts(profile, uri, answer) => self.know_heart(profile, uri, answer),
             Message::Heart(uri, saved) => return self.save(uri, saved),
             Message::Hearted(done) => {
@@ -329,6 +332,71 @@ impl App {
         })
     }
 
+    fn move_in_queue(&mut self, from: usize, before: usize) -> Task<Message> {
+        let place = |row: usize| NonZeroU32::new(u32::try_from(row).ok()?.checked_add(1)?);
+        let places = place(from).zip(place(before));
+        let queue = self.queue().filter(|queue| queue.can_rearrange());
+        let (Some((position, before)), Some(queue)) = (places, queue) else {
+            return Task::none();
+        };
+        let version = queue.version;
+        let room = self.leader().map(|leader| leader.id.clone());
+        let Some((room, after)) = room.zip(queue.rearranged(position, before)) else {
+            return Task::none();
+        };
+        self.queue = Some((room.clone(), Ok(after)));
+        self.queue_moves = self.queue_moves.wrapping_add(1);
+        let action = Action::MoveInQueue {
+            position,
+            before,
+            version,
+        };
+        self.execute(room, action)
+    }
+
+    fn rearrange(&mut self, shelf: &Shelf, from: usize, before: usize) -> Task<Message> {
+        let Some(viewer) = self.viewer().cloned() else {
+            return Task::none();
+        };
+        let change = self.shelves.rearrange(&viewer, shelf, from, before);
+        self.send_change(&viewer, shelf, change)
+    }
+
+    fn send_change(
+        &self,
+        profile: &ProfileId,
+        shelf: &Shelf,
+        change: Option<Rearrangement>,
+    ) -> Task<Message> {
+        let Some(change) = change else {
+            return Task::none();
+        };
+        let (profile, shelf) = (profile.clone(), shelf.clone());
+        let version = self.link.clone().rearrange(profile.clone(), change);
+        Task::perform(version, move |version| {
+            Message::Rearranged(profile.clone(), shelf.clone(), version)
+        })
+    }
+
+    fn rearranged(
+        &mut self,
+        profile: &ProfileId,
+        shelf: &Shelf,
+        version: Result<String, String>,
+    ) -> Task<Message> {
+        match version {
+            Ok(version) => {
+                let next = self.shelves.rearranged(profile, shelf, Some(version));
+                self.send_change(profile, shelf, next)
+            }
+            Err(error) => {
+                self.shelves.rearranged(profile, shelf, None);
+                self.say(error);
+                self.open_shelves()
+            }
+        }
+    }
+
     /// Does `action` in the room that is in the player.
     fn act(&mut self, action: Action) -> Task<Message> {
         match self.output().map(|output| output.id.clone()) {
@@ -404,11 +472,22 @@ impl App {
         }
         match self.leader().map(|leader| leader.id.clone()) {
             Some(output @ (OutputId::Sonos(_) | OutputId::Local)) => {
+                let moves = self.queue_moves;
                 Task::perform(self.link.clone().queue(output.clone()), move |queue| {
-                    Message::QueueLoaded(output.clone(), queue)
+                    Message::QueueLoaded(moves, output.clone(), queue)
                 })
             }
             _ => Task::none(),
+        }
+    }
+
+    fn know_queue(&mut self, moves: u32, output: OutputId, queue: Result<Queue, String>) {
+        if moves != self.queue_moves {
+            return; // It still has the old order.
+        }
+        match queue {
+            Err(error) if self.queue().is_some() => self.say(error),
+            queue => self.queue = Some((output, queue)),
         }
     }
 
@@ -576,6 +655,10 @@ impl App {
             self.prefs.save(&folder.join(PREFS));
         }
     }
+}
+
+fn scroll(list: &'static str, y: f32) -> Task<Message> {
+    operation::scroll_by(list, operation::AbsoluteOffset { x: 0.0, y })
 }
 
 /// Changes when somebody logs in or out, maybe to another account.

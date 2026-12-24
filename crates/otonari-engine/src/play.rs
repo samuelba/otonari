@@ -10,7 +10,7 @@ use otonari_core::{
 };
 use otonari_sonos::monitor::Changed;
 use otonari_sonos::transport::Mode;
-use otonari_sonos::{Account, Cue, Enqueue, Music, SpeakerError};
+use otonari_sonos::{Account, Cue, Enqueue, Music, Speaker, SpeakerError};
 use otonari_spotify::{Spotify, SpotifyError, Start};
 
 use crate::EngineError;
@@ -281,14 +281,8 @@ impl Shared {
                 };
                 speaker.set_muted(*muted).await?;
             }
-            Action::SetShuffle { shuffle } => {
-                let shuffle = *shuffle;
-                group.set_mode(Mode { shuffle, repeat }).await?;
-            }
-            Action::SetRepeat { repeat } => {
-                let repeat = *repeat;
-                group.set_mode(Mode { shuffle, repeat }).await?;
-            }
+            &Action::SetShuffle { shuffle } => group.set_mode(Mode { shuffle, repeat }).await?,
+            &Action::SetRepeat { repeat } => group.set_mode(Mode { shuffle, repeat }).await?,
             Action::Join { leader } => {
                 let OutputId::Sonos(leader) = leader else {
                     return Err(EngineError::Unsupported("only Sonos rooms can be grouped"));
@@ -310,10 +304,9 @@ impl Shared {
                     speaker.stay_paused().await?;
                 }
             }
-            Action::RemoveFromQueue { position, version } => {
-                group.remove_from_queue(position.get(), *version).await?;
+            Action::RemoveFromQueue { .. } | Action::MoveInQueue { .. } | Action::ClearQueue => {
+                change_queue(&group, action).await?;
             }
-            Action::ClearQueue => group.clear_queue().await?,
         }
         Ok(())
     }
@@ -584,9 +577,10 @@ impl Shared {
             Action::Join { .. } | Action::Leave => {
                 Err(EngineError::Unsupported("only Sonos rooms can be grouped"))
             }
-            Action::PlayFromQueue { .. } | Action::RemoveFromQueue { .. } | Action::ClearQueue => {
-                Err(EngineError::Unsupported(NO_QUEUE))
-            }
+            Action::PlayFromQueue { .. }
+            | Action::RemoveFromQueue { .. }
+            | Action::MoveInQueue { .. }
+            | Action::ClearQueue => Err(EngineError::Unsupported(NO_QUEUE)),
             Action::Play { .. } | Action::Resume | Action::Next | Action::Previous => Ok(()),
         }
     }
@@ -765,4 +759,22 @@ async fn inside(spotify: &Spotify, uri: &MediaUri) -> Result<Vec<MediaUri>, Spot
         next = page.next;
     }
     Ok(tracks)
+}
+
+async fn change_queue(group: &Speaker, action: &Action) -> Result<(), SpeakerError> {
+    match action {
+        Action::RemoveFromQueue { position, version } => {
+            group.remove_from_queue(position.get(), *version).await
+        }
+        Action::MoveInQueue {
+            position,
+            before,
+            version,
+        } => {
+            let (position, before) = (position.get(), before.get());
+            group.move_in_queue(position, before, *version).await
+        }
+        Action::ClearQueue => group.clear_queue().await,
+        _ => Ok(()),
+    }
 }

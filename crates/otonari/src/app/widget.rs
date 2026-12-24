@@ -311,12 +311,27 @@ pub fn thin() -> scrollable::Direction {
 }
 
 pub fn scroll<'a, M: 'a>(content: impl Into<Element<'a, M>>, look: Look) -> Element<'a, M> {
+    scrolling(content, look).into()
+}
+
+/// Like [`scroll`], for a list that is moved by its name.
+pub fn scroll_named<'a, M: 'a>(
+    name: &'static str,
+    content: impl Into<Element<'a, M>>,
+    look: Look,
+) -> Element<'a, M> {
+    scrolling(content, look).id(name).into()
+}
+
+fn scrolling<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    look: Look,
+) -> scrollable::Scrollable<'a, M> {
     scrollable(content)
         .direction(thin())
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |theme, status| look.scroll(theme, status))
-        .into()
 }
 
 /// Lays `items` out in as many columns of at least `min` as fit into `width`.

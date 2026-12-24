@@ -9,7 +9,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{Form, Request, State};
 use axum::http::{Response, StatusCode};
 use axum::routing::post;
-use otonari_core::{DeviceId, MediaUri, Repeat, Status, Volume};
+use otonari_core::{DeviceId, MediaUri, Rearrangement, Repeat, Status, Volume};
 use otonari_spotify::{Endpoints, Login, Period, Spotify, SpotifyError, Start, Tokens};
 use serde_json::{Value, json};
 
@@ -392,6 +392,68 @@ async fn lists_continue_after_skipped_entries() {
     assert_eq!(tracks.items[0].uri, Some(uri("track", 'b')));
     assert_eq!(tracks.items.len(), 2);
     assert_eq!(tracks.next, None);
+}
+
+#[tokio::test]
+async fn only_somebody_who_may_change_a_playlist_gets_its_version() {
+    let playlist = uri("playlist", 'p');
+    let rows = json!({"items": [{"item": track('a')}, {"item": local_file()}, {"item": null},
+        {"item": track('b')}]});
+    for (owner, collaborative, version) in [
+        ("sam", false, Some("v1")),
+        ("robin", false, None),
+        ("robin", true, Some("v1")),
+    ] {
+        let rights = json!({"snapshot_id": "v1", "owner": {"id": owner},
+            "collaborative": collaborative});
+        let (spotify, fake) = start(&[
+            ("/me", json!({"id": "sam"})),
+            ("/playlists/pppppppppppppppppppppp", rights),
+            ("/playlists/pppppppppppppppppppppp/items", rows.clone()),
+        ])
+        .await;
+        for _ in 0..2 {
+            let order = spotify.tracks(&playlist, 0).await.unwrap().order.unwrap();
+            assert_eq!(order.places, [0, 3], "what cannot be played counts too");
+            assert_eq!(order.version.as_deref(), version);
+        }
+        let later = spotify.tracks(&playlist, 100).await.unwrap();
+        assert_eq!(later.order.unwrap().version, None);
+        let log = log(&fake);
+        let asked = |path: &str| log.iter().filter(|line| line.contains(path)).count();
+        assert_eq!((asked("/v1/me"), asked("fields=")), (1, 2));
+    }
+}
+
+#[tokio::test]
+async fn a_playlist_shows_even_if_nobody_knows_who_may_change_it() {
+    let path = "/playlists/pppppppppppppppppppppp/items";
+    let (spotify, _) = start(&[(path, json!({"items": [{"item": track('a')}]}))]).await;
+    let tracks = spotify.tracks(&uri("playlist", 'p'), 0).await.unwrap();
+    assert_eq!(tracks.items.len(), 1);
+    assert_eq!(tracks.order.unwrap().version, None);
+}
+
+#[tokio::test]
+async fn a_track_moves_within_a_playlist() {
+    let path = "/playlists/pppppppppppppppppppppp/items";
+    let (spotify, fake) = start(&[(path, json!({"snapshot_id": "v2"}))]).await;
+    let mut change = Rearrangement {
+        playlist: uri("playlist", 'p'),
+        position: 4,
+        before: 1,
+        version: "v1".into(),
+    };
+    assert_eq!(spotify.rearrange(&change).await.unwrap(), "v2");
+    assert_eq!(
+        log(&fake),
+        [format!(
+            "PUT /v1{path} {{\"insert_before\":1,\"range_start\":4,\"snapshot_id\":\"v1\"}}"
+        )]
+    );
+    change.playlist = uri("album", 'l');
+    let error = spotify.rearrange(&change).await.unwrap_err();
+    assert!(matches!(error, SpotifyError::Unsupported(_)));
 }
 
 #[tokio::test]

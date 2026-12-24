@@ -21,18 +21,32 @@ pub struct Paging {
 
 impl Paging {
     pub fn page<W: DeserializeOwned, T>(self, convert: impl Fn(W) -> Option<T>) -> Page<T> {
+        self.placed(convert).0
+    }
+
+    /// Also tells where each item is in the whole list.
+    pub fn placed<W: DeserializeOwned, T>(
+        self,
+        convert: impl Fn(W) -> Option<T>,
+    ) -> (Page<T>, Vec<u32>) {
         let read = u32::try_from(self.items.len()).unwrap_or(u32::MAX);
         let next = self
             .next
             .filter(|_| read > 0)
             .map(|_| self.offset.saturating_add(read));
-        let items = self
-            .items
-            .into_iter()
-            .filter_map(|item| serde_json::from_value(item).ok())
-            .filter_map(convert)
-            .collect();
-        Page { items, next }
+        let (places, items) = (self.offset..)
+            .zip(self.items)
+            .filter_map(|(place, item)| {
+                let item = serde_json::from_value(item).ok()?;
+                Some((place, convert(item)?))
+            })
+            .unzip();
+        let page = Page {
+            items,
+            next,
+            order: None,
+        };
+        (page, places)
     }
 }
 
@@ -110,6 +124,25 @@ pub struct Saved {
 #[derive(Deserialize)]
 pub struct Owner {
     display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Versioned {
+    pub snapshot_id: String,
+}
+
+#[derive(Deserialize)]
+pub struct OwnerId {
+    pub id: String,
+}
+
+/// Who may change a playlist, and which version it is.
+#[derive(Deserialize)]
+pub struct Rights {
+    pub snapshot_id: String,
+    pub owner: OwnerId,
+    #[serde(default)]
+    pub collaborative: bool,
 }
 
 /// An album, artist or playlist.

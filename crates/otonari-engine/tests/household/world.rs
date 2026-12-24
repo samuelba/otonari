@@ -11,7 +11,8 @@ use axum::extract::{Form, Request, State};
 use axum::http::{Response, StatusCode};
 use axum::routing::post;
 pub use otonari_core::{
-    Action, Answer, Command, Event, OutputId, PlayMode, ProfileId, Query, Status, Volume, Within,
+    Action, Answer, Command, Event, OutputId, PlayMode, ProfileId, Query, Rearrangement, Status,
+    Volume, Within,
 };
 pub use otonari_engine::{Config, Engine, EngineError, Pace, Settings, Store};
 use otonari_sonos::monitor::Timing;
@@ -311,6 +312,22 @@ async fn answer(
             room.version += 1;
             format!("<NewUpdateID>{}</NewUpdateID>", room.version)
         }
+        "ReorderTracksInQueue" => {
+            if argument("UpdateID") != room.version.to_string() {
+                return refused(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+            let from: usize = argument("StartingIndex").parse().unwrap();
+            let before: usize = argument("InsertBefore").parse().unwrap();
+            let moved = room.queue.remove(from - 1);
+            let to = if before > from {
+                before - 2
+            } else {
+                before - 1
+            };
+            room.queue.insert(to, moved);
+            room.version += 1;
+            String::new()
+        }
         "SetAVTransportURI" => {
             let uri = argument("CurrentURI");
             uri.clone_into(&mut room.source);
@@ -463,6 +480,9 @@ async fn spotify(State(world): State<Shared>, request: Request) -> Response<Body
             });
         }
         world.log.push(format!("{person}: {path}?{query}"));
+        if path.starts_with("/playlists/") {
+            return Response::new(Body::from(json!({"snapshot_id": "v2"}).to_string()));
+        }
         return Response::builder().status(204).body(Body::empty()).unwrap();
     }
     let volume = world.phone_volume;
@@ -508,6 +528,9 @@ async fn spotify(State(world): State<Shared>, request: Request) -> Response<Body
         "/artists/rrrrrrrrrrrrrrrrrrrrrr/albums" => {
             let album = format!("spotify:album:{}", "l".repeat(22));
             json!({"items": [{"uri": album, "name": "Album"}]})
+        }
+        "/playlists/pppppppppppppppppppppp" => {
+            json!({"snapshot_id": "v1", "owner": {"id": "sam"}, "collaborative": false})
         }
         "/playlists/pppppppppppppppppppppp/items" => {
             json!({"items": [{"item": track('a')}, {"item": track('b')}]})

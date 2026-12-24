@@ -5,11 +5,13 @@ mod dial;
 mod pressed;
 mod room;
 mod shelf;
+mod sort;
 
 pub use dial::Dials;
 pub use pressed::{Presses, foresee, outcome};
 pub use room::{Followed, Place, explain, hint, silence};
 pub use shelf::{HOME, List, Shelf, Shelves};
+pub use sort::{aside, edge_speed, landing};
 
 /// Enough to listen to for most of a day.
 pub const PLAYS_AT_MOST: usize = 200;

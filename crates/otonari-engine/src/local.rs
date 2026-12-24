@@ -304,7 +304,10 @@ impl Shared {
             Action::Join { .. } | Action::Leave => {
                 return Err(EngineError::Unsupported("only Sonos rooms can be grouped"));
             }
-            Action::PlayFromQueue { .. } | Action::RemoveFromQueue { .. } | Action::ClearQueue => {
+            Action::PlayFromQueue { .. }
+            | Action::RemoveFromQueue { .. }
+            | Action::MoveInQueue { .. }
+            | Action::ClearQueue => {
                 return Err(EngineError::Unsupported(
                     "Spotify does not let other apps change the queue of this computer",
                 ));

@@ -9,8 +9,8 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER, SET_COOKIE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use otonari_core::api::{
-    AgentKey, Ask, BeginLogin, Change, Login, LoginPage, Problem, Save, Session, Setup,
-    SonosAccount, sentence,
+    AgentKey, Ask, BeginLogin, Change, Login, LoginPage, PlaylistVersion, Problem, Rearrange, Save,
+    Session, Setup, SonosAccount, sentence,
 };
 use otonari_core::{Answer, Command, OutputId, Queue};
 use otonari_engine::EngineError;
@@ -138,6 +138,14 @@ pub async fn save(State(server): State<Arc<Server>>, Json(save): Json<Save>) -> 
     } = save;
     server.engine.save(&profile, &media, saved).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn rearrange(
+    State(server): State<Arc<Server>>,
+    Json(Rearrange { profile, change }): Json<Rearrange>,
+) -> Result<Json<PlaylistVersion>> {
+    let version = server.engine.rearrange(&profile, &change).await?;
+    Ok(Json(PlaylistVersion { version }))
 }
 
 #[derive(Debug, Deserialize)]

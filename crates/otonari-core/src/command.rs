@@ -168,6 +168,13 @@ pub enum Action {
         position: NonZeroU32,
         version: u32,
     },
+    /// Puts a track in front of the one at `before`, or at the end when that is one more than there
+    /// are.
+    MoveInQueue {
+        position: NonZeroU32,
+        before: NonZeroU32,
+        version: u32,
+    },
     ClearQueue,
 }
 
@@ -216,6 +223,7 @@ mod tests {
             r#"{"type":"cancel_sleep_timer"}"#,
             r#"{"type":"play_from_queue","position":3,"version":9}"#,
             r#"{"type":"remove_from_queue","position":3,"version":9}"#,
+            r#"{"type":"move_in_queue","position":3,"before":1,"version":9}"#,
             r#"{"type":"clear_queue"}"#,
         ] {
             let command = parse(action).unwrap();
@@ -239,6 +247,7 @@ mod tests {
             r#"{"type":"start_sleep_timer","minutes":1440}"#,
             r#"{"type":"play_from_queue","position":0,"version":9}"#,
             r#"{"type":"remove_from_queue","position":1}"#,
+            r#"{"type":"move_in_queue","position":1,"before":0,"version":9}"#,
             r#"{"type":"join","leader":"sonos:RINCON_1"}"#,
             r#"{"type":"explode"}"#,
         ] {

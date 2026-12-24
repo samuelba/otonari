@@ -4,6 +4,7 @@ mod art;
 mod icon;
 mod prefs;
 mod settings;
+mod sortable;
 mod style;
 mod update;
 mod view;
@@ -37,6 +38,8 @@ use style::Look;
 const PREFS: &str = "window.json";
 const SEARCH: &str = "search";
 const CONTENT: &str = "content";
+/// The queue next to what plays.
+const BESIDE: &str = "beside";
 const MIN_SIZE: Size = Size::new(360.0, 560.0);
 
 /// `folder` has the settings, and what the window remembers.
@@ -105,6 +108,14 @@ pub enum Message {
     /// Plays the tracks of a list from this one on.
     PlayFrom(Shelf, usize),
     Do(OutputId, Action),
+    /// Puts a row of the queue in front of another one.
+    MoveInQueue(usize, usize),
+    /// The same in a playlist.
+    Rearrange(Shelf, usize, usize),
+    /// With the new version of the playlist.
+    Rearranged(ProfileId, Shelf, Result<String, String>),
+    /// Moves a list on while something is dragged at its edge.
+    Scroll(&'static str, f32),
     /// The text says what happened when it is not obvious.
     Done(u64, Result<Option<String>, String>),
     VolumeMoved(OutputId, f32),
@@ -112,7 +123,8 @@ pub enum Message {
     Seeking(f32),
     /// The pointer let go, wherever it is.
     Released,
-    QueueLoaded(OutputId, Result<Queue, String>),
+    /// With how many moves had been shown when it was asked for.
+    QueueLoaded(u32, OutputId, Result<Queue, String>),
     Hearts(ProfileId, MediaUri, Result<Answer, String>),
     Heart(MediaUri, bool),
     Hearted(Result<(), String>),
@@ -182,6 +194,7 @@ pub struct App {
     /// Counts what was asked to play, so that a list that took long does not replace later music.
     wish: u64,
     queue: Option<(OutputId, Result<Queue, String>)>,
+    queue_moves: u32,
     /// Whether the viewer has saved a track.
     heart: Option<(ProfileId, MediaUri, bool)>,
     expanded: Option<OutputId>,
@@ -264,6 +277,7 @@ impl App {
             presses: Presses::default(),
             wish: 0,
             queue: None,
+            queue_moves: 0,
             heart: None,
             expanded: None,
             setup,

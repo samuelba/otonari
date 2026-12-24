@@ -13,6 +13,7 @@ mod queue;
 mod rooms;
 mod search;
 mod settings;
+mod sort;
 mod spotify;
 
 use leptos::prelude::*;

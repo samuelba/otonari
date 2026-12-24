@@ -48,7 +48,11 @@ impl App {
             }
             match sent {
                 Ok(()) => done.into_iter().for_each(|done| self.say(done)),
-                Err(error) => self.say(error),
+                Err(error) => {
+                    self.say(error);
+                    // It may show what did not happen.
+                    self.load_queue_again();
+                }
             }
         });
     }
