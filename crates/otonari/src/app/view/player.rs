@@ -17,8 +17,9 @@ impl App {
         let look = self.look;
         let is_wide = self.layout() == Layout::Desktop;
         let side = if is_wide { 300.0 } else { 210.0 };
-        let left = row![self.now(side - if is_wide { 44.0 } else { 0.0 }, 56.0)]
+        let left = row![self.now(side - if is_wide { 80.0 } else { 0.0 }, 56.0)]
             .push(is_wide.then(|| self.heart_button()))
+            .push(is_wide.then(|| self.playing_menu()).flatten())
             .align_y(Alignment::Center);
         let middle = column![self.controls(40.0), self.progress()]
             .align_x(Alignment::Center)
@@ -268,20 +269,21 @@ impl App {
         let names = row![
             column![
                 widget::styled_line(
-                    widget::shorten(title, below - 50.0, 24.0),
+                    widget::shorten(title, below - 90.0, 24.0),
                     24.0,
                     look.text,
                     widget::BOLD
                 ),
                 widget::line(
-                    widget::shorten(artist, below - 50.0, 16.0),
+                    widget::shorten(artist, below - 90.0, 16.0),
                     16.0,
                     look.muted
                 )
             ]
             .spacing(gap::XS)
             .width(Length::Fill),
-            self.heart_button()
+            self.heart_button(),
+            self.playing_menu()
         ]
         .align_y(Alignment::Center);
         let volume = self.output().map(|room| self.volume_control(room));

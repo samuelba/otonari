@@ -55,6 +55,7 @@ fn about(app: App, uri: &MediaUri) -> Entry {
             subtitle,
             art_url,
             can_change: false,
+            is_own: None,
         }
     })
 }

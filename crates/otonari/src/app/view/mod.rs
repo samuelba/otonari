@@ -4,6 +4,7 @@
 mod agent;
 mod computer;
 mod lists;
+mod menu;
 mod pages;
 mod player;
 mod rooms;
@@ -15,6 +16,7 @@ use otonari_core::client::Shelf;
 use otonari_design::{breakpoint, radius, space as gap};
 
 use super::icon::Icon;
+use super::pointed::pointed;
 use super::{App, CONTENT, Message, Page, widget};
 
 type View<'a> = Element<'a, Message>;
@@ -44,7 +46,14 @@ impl App {
             .width(Length::Fill)
             .height(Length::Fill)
             .style(move |_| look.plain(look.background));
-        stack![content, self.toast.as_ref().map(|_| self.toast())].into()
+        let toast = self.toast.as_ref().map(|_| self.toast());
+        pointed(
+            stack![content, self.menu(), toast],
+            |message, at| match message {
+                Message::Offer(subject, _) => Message::Offer(subject, at),
+                message => message,
+            },
+        )
     }
 
     fn layout(&self) -> Layout {

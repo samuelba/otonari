@@ -15,9 +15,12 @@ pub struct Entry {
     /// Who made it. Empty for artists.
     pub subtitle: String,
     pub art_url: Option<String>,
-    /// Whether it is a playlist that this account may change. Only the account's library tells.
+    /// Whether it is a playlist that this account may change. Only its library and searches tell.
     #[serde(default)]
     pub can_change: bool,
+    /// Whether it is a playlist of the account. `None` for everything else, and while nobody knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_own: Option<bool>,
 }
 
 /// Part of a longer list.

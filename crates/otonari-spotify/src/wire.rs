@@ -161,12 +161,13 @@ pub struct Collection {
 }
 
 impl Collection {
-    /// Also tells whether the account called `id` may change it.
+    /// For a playlist: also tells whose it is, seen from the account called `id`.
     pub fn entry_for(self, id: Option<&str>) -> Entry {
         let owner = self.owner.as_ref().and_then(|owner| owner.id.as_deref());
-        let can_change = self.collaborative || owner.is_some() && owner == id;
+        let is_own = owner.zip(id).map(|(owner, id)| owner == id);
         Entry {
-            can_change,
+            can_change: self.collaborative || is_own == Some(true),
+            is_own,
             ..self.entry()
         }
     }
@@ -179,6 +180,7 @@ impl Collection {
             subtitle: owner.unwrap_or_else(|| names(&self.artists)),
             art_url: art(self.images),
             can_change: false,
+            is_own: None,
         }
     }
 }

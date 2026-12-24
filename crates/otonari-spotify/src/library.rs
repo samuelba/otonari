@@ -78,7 +78,8 @@ impl Spotify {
             .query("type", "track,album,artist,playlist")
             .query("limit", SEARCH_LIMIT)
             .query("offset", offset);
-        let found: Found = self.fetch(call).await?;
+        let (found, account) = tokio::join!(self.fetch::<Found>(call), self.account_id());
+        let (found, account) = (found?, account.ok());
         let entries = |paging: Option<Paging>| {
             paging.map_or_else(Vec::new, |paging| paging.page(entry).items)
         };
@@ -88,7 +89,10 @@ impl Spotify {
                 .map_or_else(Vec::new, |paging| paging.page(Track::playable).items),
             albums: entries(found.albums),
             artists: entries(found.artists),
-            playlists: entries(found.playlists),
+            playlists: found.playlists.map_or_else(Vec::new, |paging| {
+                let playlist = |playlist: Collection| Some(playlist.entry_for(account));
+                paging.page(playlist).items
+            }),
         })
     }
 

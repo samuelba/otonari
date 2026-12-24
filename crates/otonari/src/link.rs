@@ -5,8 +5,8 @@ use std::path::Path;
 use futures::{SinkExt as _, Stream};
 use otonari_core::api::{SonosAccount, sentence as text};
 use otonari_core::{
-    Action, Answer, Command, Event, MediaUri, OutputId, PlaylistChange, ProfileId, Query, Queue,
-    Volume,
+    Action, Answer, Command, Edit, Event, MediaUri, OutputId, PlaylistChange, ProfileId, Query,
+    Queue, Volume,
 };
 use otonari_engine::{Engine, EngineError, Settings};
 use tokio::sync::broadcast::error::RecvError;
@@ -132,6 +132,12 @@ impl Link {
         version.map_err(text)
     }
 
+    /// Returns the playlist that was made or changed.
+    pub async fn edit(self, profile: ProfileId, edit: Edit) -> Result<MediaUri> {
+        let engine = self.changing()?;
+        engine.edit(&profile, &edit).await.map_err(text)
+    }
+
     pub async fn queue(self, output: OutputId) -> Result<Queue> {
         self.engine()?.queue(&output).await.map_err(text)
     }
@@ -192,7 +198,7 @@ mod tests {
         assert_eq!(saved.unwrap_err(), refused);
         let playlist: MediaUri = "spotify:playlist:0000000000000000000001".parse().unwrap();
         let change = PlaylistChange {
-            playlist,
+            playlist: playlist.clone(),
             step: otonari_core::Step::Move {
                 position: 1,
                 before: 0,
@@ -201,6 +207,10 @@ mod tests {
         };
         let changed = link.clone().change_playlist(sam.clone(), change).await;
         assert_eq!(changed.unwrap_err(), refused);
+        let name = "Rain".parse().unwrap();
+        let rename = Edit::Rename { playlist, name };
+        let renamed = link.clone().edit(sam.clone(), rename).await;
+        assert_eq!(renamed.unwrap_err(), refused);
         assert_eq!(link.clone().sonos_accounts().await.unwrap_err(), refused);
         let linked = link.clone().link_sonos(sam, 1).await;
         assert_eq!(linked.unwrap_err(), refused);

@@ -378,15 +378,12 @@ async fn search_skips_what_cannot_be_used() {
     assert_eq!(results.albums[0].subtitle, "One");
     assert_eq!(results.artists[0].art_url.as_deref(), Some("only"));
     assert_eq!(results.playlists[0].subtitle, "Owner");
-    assert_eq!(
-        log(&fake),
-        [
-            "GET /v1/search?q=good+night+%26+more&type=track%2Calbum%2Cartist%2Cplaylist\
-          &limit=10&offset=10"
-        ]
-    );
+    let asked = "GET /v1/search?q=good+night+%26+more&type=track%2Calbum%2Cartist%2Cplaylist\
+          &limit=10&offset=10";
+    assert!(log(&fake).iter().any(|line| line == asked));
+    let before = log(&fake).len();
     assert_eq!(spotify.search("  ", 0).await.unwrap().tracks, []);
-    assert_eq!(log(&fake).len(), 1, "nothing to search for");
+    assert_eq!(log(&fake).len(), before, "nothing to search for");
 }
 
 #[tokio::test]
@@ -662,23 +659,34 @@ async fn a_playlist_gets_another_name() {
 }
 
 #[tokio::test]
-async fn the_library_tells_which_playlists_may_be_changed() {
+async fn library_and_search_tell_which_playlists_may_be_changed() {
     let playlist = |owner: &str, collaborative: bool| {
         json!({"uri": uri("playlist", 'p'), "name": "P", "owner": {"id": owner},
             "collaborative": collaborative})
     };
     let mine = json!({"items": [playlist("sam", false), playlist("robin", false),
         playlist("robin", true), {"uri": uri("playlist", 'q'), "name": "Q"}]});
-    for (me, expected) in [
-        (Some("sam"), [true, false, true, false]),
-        (None, [false, false, true, false]),
+    let yours = Some(true);
+    let theirs = Some(false);
+    for (me, expected, own) in [
+        (
+            Some("sam"),
+            [true, false, true, false],
+            [yours, theirs, theirs, None],
+        ),
+        (None, [false, false, true, false], [None; 4]),
     ] {
-        let mut answers = vec![("/me/playlists", mine.clone())];
+        let found = json!({"playlists": mine});
+        let mut answers = vec![("/me/playlists", mine.clone()), ("/search", found)];
         answers.extend(me.map(|me| ("/me", json!({"id": me}))));
         let (spotify, _) = start(&answers).await;
-        let page = spotify.playlists(0).await.unwrap();
-        let can_change: Vec<_> = page.items.iter().map(|entry| entry.can_change).collect();
-        assert_eq!(can_change, expected);
+        let library = spotify.playlists(0).await.unwrap().items;
+        let found = spotify.search("p", 0).await.unwrap().playlists;
+        for playlists in [library, found] {
+            let can_change: Vec<_> = playlists.iter().map(|entry| entry.can_change).collect();
+            assert_eq!(can_change, expected);
+            assert!(playlists.iter().map(|entry| entry.is_own).eq(own));
+        }
     }
 }
 

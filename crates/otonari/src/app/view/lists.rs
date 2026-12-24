@@ -2,7 +2,7 @@
 
 use iced::widget::{Column, button, column, container, hover, row, sensor, space, text};
 use iced::{Alignment, Element, Length};
-use otonari_core::client::{List, Shelf, time};
+use otonari_core::client::{List, Shelf, Subject, time};
 use otonari_core::{Entry, Item, MediaKind, PlayMode};
 use otonari_design::{radius, space as gap};
 
@@ -10,6 +10,7 @@ use super::super::icon::Icon;
 use super::super::sortable::sortable;
 use super::super::{App, CONTENT, Message, Page, art, widget};
 use super::View;
+use super::menu::{offer, with_menu};
 
 const COVER: f32 = 42.0;
 /// From here on there is room for the album.
@@ -24,11 +25,14 @@ pub struct Track<'a> {
     pub number: Option<usize>,
     pub on_press: Option<Message>,
     pub current: bool,
+    /// The playlist it can be taken out of.
+    pub within: Option<Shelf>,
 }
 
 impl App {
     /// Rows for `items`, which play from the pressed one on.
     pub(super) fn tracks_of<'a>(&'a self, shelf: &Shelf, list: &'a List) -> View<'a> {
+        let within = list.can_change().then(|| shelf.clone());
         let rows = list.tracks.iter().enumerate().map(|(index, item)| {
             let from_here = Message::PlayFrom(shelf.clone(), index);
             self.track(Track {
@@ -36,6 +40,7 @@ impl App {
                 number: Some(index + 1),
                 on_press: item.uri.as_ref().map(|_| from_here),
                 current: self.is_playing(item.uri.as_ref()),
+                within: within.clone(),
             })
         });
         let rows: View<'a> = if list.can_change() {
@@ -57,6 +62,7 @@ impl App {
             number: None,
             on_press: item.uri.as_ref().map(play),
             current: self.is_playing(item.uri.as_ref()),
+            within: None,
         })
     }
 
@@ -91,7 +97,9 @@ impl App {
             number,
             on_press,
             current,
+            within,
         } = track;
+        let subject = Subject::track(item, within).filter(|_| self.viewer().is_some());
         let ink = if current { look.lamp_text } else { look.text };
         let number = number.map(|number| {
             let mark: View<'_> = if current {
@@ -136,6 +144,10 @@ impl App {
             .padding([7.0, gap::S])
             .on_press_maybe(on_press)
             .style(move |_, status| look.ghost(status, false, radius::CONTROL));
+        let more = subject
+            .clone()
+            .map(|subject| (Icon::More, "More", offer(subject)));
+        let extras: Vec<Extra> = extras.into_iter().chain(more).collect();
         if extras.is_empty() {
             return control.into();
         }
@@ -153,7 +165,7 @@ impl App {
             .align_x(Alignment::End)
             .align_y(Alignment::Center)
             .padding([0.0, gap::XS]);
-        hover(control, extras)
+        with_menu(hover(control, extras), subject)
     }
 
     /// Loads the next part as soon as the end of the list is seen.
@@ -223,15 +235,22 @@ impl App {
         let subtitle = widget::shorten(&entry.subtitle, side, 13.0);
         let cover = widget::cover(picture, side, is_artist, look);
         let play = Message::Play(vec![entry.uri.clone()], PlayMode::Now);
-        let cover = if is_artist {
-            cover
-        } else {
-            let play = container(widget::play_button(false, 44.0, look, Some(play)))
-                .align_right(Length::Fill)
-                .align_bottom(Length::Fill)
-                .padding(gap::S);
-            hover(cover, play)
-        };
+        let subject = Subject::entry(entry);
+        let more = widget::icon_button(
+            Icon::More,
+            "More",
+            look,
+            look.text,
+            Some(offer(subject.clone())),
+        );
+        let more = container(more).style(move |_| container::Style {
+            border: iced::border::rounded(radius::PILL),
+            ..look.plain(look.surface[1])
+        });
+        let play = (!is_artist).then(|| widget::play_button(false, 44.0, look, Some(play)));
+        let extras = row![more, space().width(Length::Fill), play].align_y(Alignment::End);
+        let extras = container(extras).align_bottom(Length::Fill).padding(gap::S);
+        let cover = hover(cover, extras);
         let content = column![
             cover,
             space().height(gap::XS),
@@ -244,11 +263,11 @@ impl App {
         } else {
             Alignment::Start
         });
-        button(content)
+        let card = button(content)
             .padding(0)
             .width(Length::Fill)
             .on_press(Message::Go(Page::Open(entry.clone())))
-            .style(move |_, _| button::Style::default())
-            .into()
+            .style(move |_, _| button::Style::default());
+        with_menu(card, Some(subject))
     }
 }

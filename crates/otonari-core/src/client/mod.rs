@@ -2,12 +2,14 @@
 //! milliseconds, because WebAssembly has no clock of its own.
 
 mod dial;
+mod menu;
 mod pressed;
 mod room;
 mod shelf;
 mod sort;
 
 pub use dial::Dials;
+pub use menu::{Choice, Menu, Stage, Subject, edit_begun, edit_done, save_done};
 pub use pressed::{Presses, foresee, outcome};
 pub use room::{Followed, Place, explain, hint, silence};
 pub use shelf::{HOME, List, Shelf, Shelves};

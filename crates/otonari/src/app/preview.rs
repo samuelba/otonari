@@ -69,6 +69,7 @@ fn entry(kind: &str, number: usize, title: &str, subtitle: &str) -> Entry {
         subtitle: subtitle.to_owned(),
         art_url: (number % 5 != 4).then(|| format!("cover-{}", number % 7)),
         can_change: kind == "playlist" && subtitle == "Alex",
+        is_own: (kind == "playlist").then_some(subtitle == "Alex"),
     }
 }
 
@@ -284,7 +285,7 @@ pub fn save(window: &mut Simulator<'_, Message>, app: &App, name: &str) {
 }
 
 /// Draws the window, and says what a click on the text `on` asks for.
-fn draw(app: &mut App, name: &str, on: Option<&str>) -> Vec<Message> {
+pub fn draw(app: &mut App, name: &str, on: Option<&str>) -> Vec<Message> {
     paint(app);
     let _one_at_a_time = RENDERER
         .lock()

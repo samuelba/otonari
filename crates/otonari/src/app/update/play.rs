@@ -8,7 +8,7 @@ use crate::app::{App, Message};
 use crate::link::Link;
 
 impl App {
-    pub(super) fn play(&mut self, media: Vec<MediaUri>, mode: PlayMode) -> Task<Message> {
+    pub(in crate::app) fn play(&mut self, media: Vec<MediaUri>, mode: PlayMode) -> Task<Message> {
         match self.place() {
             Some(place) => self.play_in(place, media, None, mode),
             None => self.ask_for_a_room(),

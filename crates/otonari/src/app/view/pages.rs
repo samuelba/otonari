@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use iced::widget::{Column, Row, button, column, container, row, space, text, text_input};
 use iced::{Alignment, Length};
-use otonari_core::client::{List, Shelf};
+use otonari_core::client::{List, Shelf, Subject};
 use otonari_core::{Action, Entry, Item, MediaKind, OutputId, PlayMode};
 use otonari_design::{radius, space as gap};
 
@@ -12,6 +12,7 @@ use super::super::icon::Icon;
 use super::super::sortable::sortable;
 use super::super::{App, CONTENT, Message, Page, SEARCH, art, widget};
 use super::lists::Track;
+use super::menu::{offer, with_menu};
 use super::{Layout, View};
 
 impl App {
@@ -105,7 +106,7 @@ impl App {
             .align_y(Alignment::Center);
             let play =
                 |uri: &otonari_core::MediaUri| Message::Play(vec![uri.clone()], PlayMode::Now);
-            button(content)
+            let tile = button(content)
                 .width(Length::Fill)
                 .padding(gap::S)
                 .on_press_maybe(item.uri.as_ref().map(play))
@@ -113,8 +114,8 @@ impl App {
                     let mut style = look.ghost(status, false, radius::CARD);
                     style.background.get_or_insert(look.surface[0].into());
                     style
-                })
-                .into()
+                });
+            with_menu(tile, Subject::track(item, None))
         });
         widget::tiles(tiles, width, min)
     }
@@ -289,6 +290,9 @@ impl App {
             ]
             .spacing(gap::S)
         });
+        let more = Some(offer(Subject::entry(entry)));
+        let more = widget::icon_button(Icon::More, "More", look, look.text, more);
+        let play = row![play, more].spacing(gap::S);
         let subtitle =
             (!entry.subtitle.is_empty()).then(|| text(&entry.subtitle).size(15).color(look.muted));
         let names = column![
@@ -379,6 +383,7 @@ impl App {
                 number: usize::try_from(index).ok(),
                 on_press: can_change.then(|| Message::Do(room.id.clone(), go)),
                 current: queue.current == Some(index),
+                within: None,
             };
             let remove = Message::Do(room.id.clone(), remove);
             let extras = can_change.then_some((Icon::Remove, "Remove", remove));

@@ -43,6 +43,7 @@ impl App {
         let mut tasks = vec![task];
         if before.0 != after.0 {
             self.search.results = None;
+            self.menu = None;
             tasks.extend([self.open_shelves(), self.look_up()]);
         }
         if before != after {
@@ -127,12 +128,9 @@ impl App {
             Message::QueueLoaded(moves, output, queue) => self.know_queue(moves, output, queue),
             Message::Hearts(profile, uri, answer) => self.know_heart(profile, uri, answer),
             Message::Heart(uri, saved) => return self.save(uri, saved),
-            Message::Hearted(done) => {
-                if let Err(error) = done {
-                    self.say(error);
-                    return self.ask_heart();
-                }
-            }
+            Message::Hearted(who, uri, done) => return self.hearted(&who, &uri, done),
+            Message::Offer(subject, at) => return self.offer(*subject, at),
+            Message::Menu(pick) => return self.pick(pick),
             Message::Cover(key, picture) => self.covers.insert(key, picture),
             Message::Expand(room) => {
                 let is_open = self.expanded.as_ref() == Some(&room);
@@ -199,12 +197,13 @@ impl App {
         self.arrive()
     }
 
-    fn back(&mut self) -> Task<Message> {
+    pub(super) fn back(&mut self) -> Task<Message> {
         self.page = self.history.pop().unwrap_or(Page::Home);
         self.arrive()
     }
 
     fn arrive(&mut self) -> Task<Message> {
+        self.menu = None;
         self.setup.removing = None;
         let ready = match self.page {
             Page::Search => operation::focus(SEARCH),
@@ -217,15 +216,19 @@ impl App {
 
     /// The lists the current page shows.
     fn shelves_on(&self) -> Vec<Shelf> {
-        match &self.page {
+        let mut shelves = match &self.page {
             Page::Home => HOME.to_vec(),
             Page::Library(shelf) => vec![shelf.clone()],
             Page::Open(entry) => vec![Shelf::of(&entry.uri)],
             _ => Vec::new(),
+        };
+        if self.chooses_playlist() && !shelves.contains(&Shelf::Playlists) {
+            shelves.push(Shelf::Playlists);
         }
+        shelves
     }
 
-    fn open_shelves(&mut self) -> Task<Message> {
+    pub(super) fn open_shelves(&mut self) -> Task<Message> {
         let Some(viewer) = self.viewer().cloned() else {
             return Task::none();
         };
@@ -237,7 +240,7 @@ impl App {
         Task::batch(missing.into_iter().map(load))
     }
 
-    fn load_more(&mut self, shelf: Shelf) -> Task<Message> {
+    pub(super) fn load_more(&mut self, shelf: Shelf) -> Task<Message> {
         let Some(viewer) = self.viewer().cloned() else {
             return Task::none();
         };
@@ -268,6 +271,8 @@ impl App {
             .loaded(profile, shelf, offset, answer, now_ms());
         if is_stale {
             self.open_shelves()
+        } else if *shelf == Shelf::Playlists {
+            self.load_targets()
         } else {
             Task::none()
         }
@@ -380,6 +385,14 @@ impl App {
         self.send_change(&viewer, shelf, change)
     }
 
+    pub(super) fn take_out(&mut self, shelf: &Shelf, track: &MediaUri) -> Task<Message> {
+        let Some(viewer) = self.viewer().cloned() else {
+            return Task::none();
+        };
+        let change = self.shelves.remove(&viewer, shelf, track);
+        self.send_change(&viewer, shelf, change)
+    }
+
     fn send_change(
         &self,
         profile: &ProfileId,
@@ -405,7 +418,9 @@ impl App {
         match version {
             Ok(version) => {
                 let next = self.shelves.changed(profile, shelf, Some(version));
-                self.send_change(profile, shelf, next)
+                // Something may have been added meanwhile.
+                let open = self.open_shelves();
+                Task::batch([self.send_change(profile, shelf, next), open])
             }
             Err(error) => {
                 self.shelves.changed(profile, shelf, None);
@@ -534,14 +549,34 @@ impl App {
         }
     }
 
-    fn save(&mut self, uri: MediaUri, saved: bool) -> Task<Message> {
+    pub(super) fn save(&mut self, uri: MediaUri, saved: bool) -> Task<Message> {
         let Some(viewer) = self.viewer().cloned() else {
             return Task::none();
         };
-        self.heart = Some((viewer.clone(), uri.clone(), saved));
+        if self.playing_uri().as_ref() == Some(&uri) {
+            self.heart = Some((viewer.clone(), uri.clone(), saved));
+        }
         self.shelves.saved(&viewer, &uri, saved);
-        let save = self.link.clone().save(viewer, uri, saved);
-        Task::batch([Task::perform(save, Message::Hearted), self.open_shelves()])
+        let save = self.link.clone().save(viewer.clone(), uri.clone(), saved);
+        let save = Task::perform(save, move |done| {
+            Message::Hearted(viewer.clone(), uri.clone(), done)
+        });
+        Task::batch([save, self.open_shelves()])
+    }
+
+    fn hearted(
+        &mut self,
+        profile: &ProfileId,
+        uri: &MediaUri,
+        done: Result<(), String>,
+    ) -> Task<Message> {
+        let Err(error) = done else {
+            return Task::none();
+        };
+        self.say(error);
+        // The list shows what did not happen.
+        self.shelves.saved(profile, uri, true);
+        Task::batch([self.open_shelves(), self.ask_heart()])
     }
 
     fn load_covers(&mut self) -> Task<Message> {
@@ -646,6 +681,12 @@ impl App {
         match (key.as_ref(), modifiers.command()) {
             (Key::Character("q"), true) => Task::done(Message::Close),
             _ if self.setup.open => Task::none(),
+            (key, _) if self.menu.is_some() => {
+                if key == Key::Named(Named::Escape) {
+                    self.menu = None;
+                }
+                Task::none()
+            }
             (Key::Named(Named::Space), false) => self.play_pause(),
             (Key::Named(Named::Escape), _) if !self.history.is_empty() => self.back(),
             (Key::Character("k" | "f"), true) | (Key::Character("/"), false) => {

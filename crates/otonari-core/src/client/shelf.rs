@@ -369,6 +369,8 @@ impl Shelves {
                         name.as_str().clone_into(&mut entry.title);
                     }
                 }
+                // An answer that is on its way still has the old name.
+                list.is_stale |= list.is_loading_all();
             }
             Edit::Add { playlist, .. } => {
                 self.outdated(profile, &Shelf::Tracks(playlist.clone()));
@@ -634,6 +636,7 @@ mod tests {
             subtitle: String::new(),
             art_url: None,
             can_change: true,
+            is_own: Some(true),
         };
         let page = Page {
             items: vec![entry],
@@ -641,11 +644,17 @@ mod tests {
             order: None,
         };
         assert!(shelves.open(&sam, &Shelf::Playlists, 0));
-        shelves.loaded(&sam, &Shelf::Playlists, 0, Ok(Answer::Entries(page)), 0);
+        let answer = || Ok(Answer::Entries(page.clone()));
+        shelves.loaded(&sam, &Shelf::Playlists, 0, answer(), 0);
         let name = "Snow".parse().unwrap();
-        shelves.edited(&sam, &Edit::Rename { playlist, name });
+        let rename = Edit::Rename { playlist, name };
+        shelves.edited(&sam, &rename);
         let list = shelves.get(Some(&sam), &Shelf::Playlists).unwrap();
         assert_eq!(list.entries[0].title, "Snow");
+        assert!(shelves.open(&sam, &Shelf::Playlists, FRESH_MS));
+        shelves.edited(&sam, &rename);
+        let has_old_name = shelves.loaded(&sam, &Shelf::Playlists, 0, answer(), FRESH_MS);
+        assert!(has_old_name, "it is asked for again");
     }
 
     #[test]

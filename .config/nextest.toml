@@ -1,2 +1,10 @@
 [profile.default]
 slow-timeout = { period = "20s", terminate-after = 1 }
+
+# Each of these draws whole windows, and they wait for the same graphics card.
+[test-groups]
+windows = { max-threads = 6 }
+
+[[profile.default.overrides]]
+filter = 'package(otonari)'
+test-group = "windows"

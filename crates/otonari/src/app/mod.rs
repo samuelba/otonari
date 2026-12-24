@@ -2,6 +2,8 @@
 
 mod art;
 mod icon;
+mod menu;
+mod pointed;
 mod prefs;
 mod settings;
 mod sortable;
@@ -17,8 +19,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use iced::keyboard;
-use iced::{Size, Subscription, Task, Theme, window};
-use otonari_core::client::{Dials, Followed, List, Place, Presses, Shelf, Shelves};
+use iced::{Point, Size, Subscription, Task, Theme, window};
+use otonari_core::client::{Dials, Followed, List, Menu, Place, Presses, Shelf, Shelves, Subject};
 use otonari_core::{
     Action, Answer, Entry, Event, Item, MediaUri, Output, OutputId, PlayMode, ProfileId, Queue,
     SearchResults, State, Status, Volume,
@@ -31,6 +33,7 @@ use crate::desktop::mpris::{Control, Shown};
 use crate::desktop::{appearance, mpris};
 use crate::link::Link;
 use art::Covers;
+use menu::Pick;
 use prefs::Prefs;
 use settings::{Setting, Setup};
 use style::Look;
@@ -127,7 +130,11 @@ pub enum Message {
     QueueLoaded(u32, OutputId, Result<Queue, String>),
     Hearts(ProfileId, MediaUri, Result<Answer, String>),
     Heart(MediaUri, bool),
-    Hearted(Result<(), String>),
+    /// Whether that changed the library.
+    Hearted(ProfileId, MediaUri, Result<(), String>),
+    /// Opens a menu there.
+    Offer(Box<Subject>, Point),
+    Menu(Pick),
     /// Gathered from a list that is longer than what is shown, for the wish with this number.
     Gathered(u64, Place, Result<Vec<MediaUri>, String>),
     PlayPause,
@@ -198,6 +205,7 @@ pub struct App {
     /// Whether the viewer has saved a track.
     heart: Option<(ProfileId, MediaUri, bool)>,
     expanded: Option<OutputId>,
+    menu: Option<(Menu, Point)>,
     setup: Setup,
     /// Open while AI agents get in.
     door: Option<Door>,
@@ -280,6 +288,7 @@ impl App {
             queue_moves: 0,
             heart: None,
             expanded: None,
+            menu: None,
             setup,
             door: None,
             toast: None,
