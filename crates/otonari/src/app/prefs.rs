@@ -29,6 +29,8 @@ impl Appearance {
 #[serde(default)]
 pub struct Prefs {
     pub appearance: Appearance,
+    /// The bars of a room that plays do not move.
+    pub still_bars: bool,
     /// Whose library is shown.
     pub viewer: Option<ProfileId>,
     /// Where music plays.
@@ -45,6 +47,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             appearance: Appearance::default(),
+            still_bars: false,
             viewer: None,
             output: None,
             welcomed: false,
@@ -83,6 +86,7 @@ mod tests {
         let path = folder.path().join("window.json");
         let prefs = Prefs {
             appearance: Appearance::Light,
+            still_bars: true,
             output: Some("sonos:RINCON_1".parse().unwrap()),
             ..Prefs::load(&path)
         };

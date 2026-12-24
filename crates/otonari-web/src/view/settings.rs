@@ -388,9 +388,18 @@ fn Look() -> impl IntoView {
         let press = move || app.prefs.update(|prefs| prefs.appearance = look);
         view! { <Pill label chosen press/> }
     };
+    let moves = move || app.prefs.with(|prefs| !prefs.still_bars);
+    let turn = move |event| {
+        let moves = event_target_checked(&event);
+        app.prefs.update(|prefs| prefs.still_bars = !moves);
+    };
     view! {
         <Section name="Appearance">
             <div class="pills">{choices.map(pill)}</div>
+            <label class="switch">
+                <input type="checkbox" role="switch" prop:checked=moves on:change=turn/>
+                "Moving bars while a room plays"
+            </label>
         </Section>
     }
 }

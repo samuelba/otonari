@@ -174,6 +174,7 @@ ol {
 }
 
 .play {
+  position: relative;
   display: grid;
   flex: none;
   place-content: center;
@@ -185,13 +186,49 @@ ol {
   transition: scale 0.12s;
 }
 
-.play.small {
-  width: 40px;
-  height: 40px;
-}
-
 .play:active {
   scale: 0.94;
+}
+
+/* With its ring as large as a cover. */
+.play.small {
+  width: 36px;
+  height: 36px;
+  margin: 4px;
+}
+
+/* The ring can be pressed too, also where it is not drawn. */
+.play.ringed::after {
+  position: absolute;
+  inset: -4px;
+  border-radius: var(--radius-pill);
+  content: "";
+}
+
+.ring {
+  position: absolute;
+  inset: -4px;
+  width: calc(100% + 8px);
+  height: calc(100% + 8px);
+  rotate: -90deg;
+  fill: none;
+  stroke: var(--lamp-text);
+  stroke-width: 2.5px;
+}
+
+.ring circle {
+  r: calc(50% - 1.25px);
+  stroke-opacity: 0.25;
+}
+
+.ring .over {
+  stroke-linecap: round;
+  stroke-opacity: 1;
+}
+
+/* A round end would be a dot. */
+.ring .new {
+  visibility: hidden;
 }
 
 .primary,
@@ -1147,15 +1184,62 @@ input[type="search"] {
 }
 
 .lamp:not(.slider) {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 3px;
   background: var(--surface-3);
 }
 
-.lit .lamp {
-  background: var(--lamp);
-  box-shadow: 0 0 10px var(--lamp);
+.bars {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  width: 14px;
+  height: 14px;
+}
+
+.bars i {
+  flex: 1;
+  border-radius: 1px;
+  background: var(--lamp-text);
+  transform: scaleY(0.45);
+  transform-origin: bottom;
+  animation: bar 450ms -150ms ease-in-out infinite alternate;
+}
+
+.bars i:nth-child(2) {
+  transform: scaleY(0.75);
+  animation-duration: 600ms;
+}
+
+.bars i:nth-child(3) {
+  transform: scaleY(0.3);
+  animation-duration: 400ms;
+}
+
+.bars i:nth-child(4) {
+  transform: none;
+  animation-duration: 500ms;
+}
+
+@keyframes bar {
+  from {
+    transform: scaleY(0.2);
+  }
+
+  to {
+    transform: none;
+  }
+}
+
+.bars.still i {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bars i {
+    animation: none;
+  }
 }
 
 /* The whole window can be pressed, except for what is on top. */

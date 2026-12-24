@@ -88,6 +88,12 @@ impl State {
         outputs
     }
 
+    /// Whether something is heard anywhere, so that progress has to move.
+    pub fn is_playing(&self) -> bool {
+        let mut outputs = self.outputs().values();
+        outputs.any(|output| output.playback.status == Status::Playing)
+    }
+
     /// `leader` and everything that plays along, the leader first.
     pub fn group(&self, leader: &OutputId) -> Vec<&Output> {
         let first = self.outputs().get(leader).into_iter();
@@ -221,6 +227,20 @@ mod tests {
         assert_eq!(viewer("alex"), "kids");
         assert_eq!(state.viewer(None).unwrap().as_str(), "kids");
         assert_eq!(State::default().viewer(None), None);
+    }
+
+    #[test]
+    fn one_room_is_enough_to_be_playing() {
+        let state = state();
+        assert!(!state.is_playing());
+        let with = |status| {
+            let mut output = state.outputs()[&id("bath")].clone();
+            output.playback.status = status;
+            state.clone().apply(Event::OutputChanged { output })
+        };
+        assert!(with(Status::Playing).is_playing());
+        assert!(!with(Status::Stalled).is_playing());
+        assert!(!with(Status::Paused).is_playing());
     }
 
     #[test]

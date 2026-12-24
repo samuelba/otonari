@@ -99,7 +99,7 @@ impl App {
             widget::icon_button(icon, label, look, look.muted, Some(expand))
         });
         let head = row![
-            widget::window_mark(is_lit, look),
+            widget::window_mark(is_lit, self.prefs.still_bars, look),
             container(widget::styled_line(name, 16.0, look.text, widget::SEMIBOLD))
                 .width(Length::Fill),
             more
@@ -142,7 +142,7 @@ impl App {
         };
         let picture = self.covers.get(item.art_url.as_ref(), art::Size::Row);
         let picture = picture.map(|picture| picture.handle.clone());
-        let names = width - 44.0 - 36.0 - 2.0 * gap::M;
+        let names = width - 2.0 * 44.0 - 2.0 * gap::M;
         let title = widget::shorten(&item.title, names, 14.0);
         let artist = widget::shorten(&item.artist, names, 13.0);
         let heard = row![
@@ -153,8 +153,9 @@ impl App {
             ]
             .spacing(2)
             .width(Length::Fill),
-            widget::play_button(
+            widget::room_play_button(
                 is_playing,
+                self.share(room),
                 36.0,
                 look,
                 Some(Message::Do(room.id.clone(), action))

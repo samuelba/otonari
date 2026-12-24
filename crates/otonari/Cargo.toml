@@ -15,7 +15,7 @@ axum = { workspace = true, features = ["query"] }
 clap = { version = "4", features = ["derive"] }
 directories = "6"
 futures = "0.3"
-iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "image-without-codecs", "advanced", "wayland", "x11", "web-colors"] }
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "canvas", "svg", "image-without-codecs", "advanced", "wayland", "x11", "web-colors"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 otonari-core.workspace = true
 otonari-design.workspace = true

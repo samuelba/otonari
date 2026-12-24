@@ -221,17 +221,26 @@ impl App {
     }
 
     /// Where the current track is, or where somebody wants it to go.
-    #[allow(clippy::cast_precision_loss)] // tracks are not that long
     pub fn position(self) -> f64 {
+        self.leader
+            .with(|room| room.as_ref().map_or(0.0, |room| self.position_in(room)))
+    }
+
+    #[allow(clippy::cast_precision_loss)] // tracks are not that long
+    fn position_in(self, room: &Output) -> f64 {
         let now = self.now.get();
-        self.leader.with(|leader| {
-            let Some(room) = leader else { return 0.0 };
-            let sought = self.seeking.with(|seek| {
-                let seek = seek.as_ref().filter(|seek| is_about(seek, room))?;
-                Some(seek.position)
-            });
-            sought.unwrap_or_else(|| room.playback.position_at(now) as f64)
-        })
+        let sought = self.seeking.with(|seek| {
+            let seek = seek.as_ref().filter(|seek| is_about(seek, room))?;
+            Some(seek.position)
+        });
+        sought.unwrap_or_else(|| room.playback.position_at(now) as f64)
+    }
+
+    /// How much of the track in `room` is over, from 0 to 1.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // not negative
+    pub fn share(self, room: &Output) -> Option<f64> {
+        let position = self.position_in(room).max(0.0);
+        room.playback.share_of(position as u64)
     }
 
     pub fn seek(self, position: f64) {

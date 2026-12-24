@@ -517,6 +517,33 @@ fn a_slider_that_changes_its_room_under_the_pointer_moves_nothing() {
 }
 
 #[test]
+fn the_ring_of_a_room_presses_its_button_once() {
+    let mut app = on(Page::Rooms, Scheme::Dark, PHONE);
+    paint(&mut app);
+    let _one_at_a_time = RENDERER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut simulator = Simulator::with_size(super::widget::settings(), app.size, app.view());
+    // The first card that has a button is that of the paused room.
+    let title = simulator.find("Cloud Counting").expect("a paused room");
+    let middle = title.bounds().y + 22.0;
+    let right = app.size.width - 2.0 * otonari_design::space::L;
+    for left_by in [1.5, 22.0] {
+        simulator.point_at(iced::Point::new(right - left_by, middle));
+        simulator.simulate(iced_test::simulator::click());
+    }
+    let messages: Vec<_> = simulator.into_messages().collect();
+    let resumes = |message: &Message| {
+        matches!(message, Message::Do(room, otonari_core::Action::Resume)
+            if room.to_string() == "sonos:RINCON_3")
+    };
+    assert!(
+        messages.len() == 2 && messages.iter().all(resumes),
+        "{messages:?}"
+    );
+}
+
+#[test]
 fn removing_somebody_fits_on_a_phone() {
     let mut app = on(Page::Settings, Scheme::Dark, Size::new(360.0, 780.0));
     app.setup.removing = Some("alex".parse().unwrap());

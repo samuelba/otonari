@@ -8,7 +8,7 @@ use otonari_core::{Action, Output, OutputId, Status};
 
 use crate::app::use_app;
 use crate::icon::Icon;
-use crate::widget::{Cover, IconButton, Note, Pill, RoomPlayButton, VolumeControl};
+use crate::widget::{Bars, Cover, IconButton, Note, Pill, RoomPlayButton, VolumeControl};
 
 const SLEEP: [u16; 4] = [15, 30, 60, 90];
 
@@ -101,7 +101,12 @@ fn Window(id: OutputId) -> impl IntoView {
     view! {
         <section class="card window" class:lit=is_lit class:chosen=is_chosen>
             <header>
-                <span class="lamp" aria-hidden="true"></span>
+                <Show
+                    when=move || is_lit.get()
+                    fallback=|| view! { <span class="lamp" aria-hidden="true"></span> }
+                >
+                    <Bars/>
+                </Show>
                 <button type="button" class="choose" aria-pressed=pressed on:click=choose>
                     {name}
                 </button>

@@ -5,20 +5,25 @@ use std::time::Duration;
 use std::borrow::Cow;
 
 use iced::font::Weight;
+use iced::mouse::Interaction;
 use iced::widget::text::{IntoFragment, Wrapping};
 use iced::widget::{
-    Column, Row, button, column, container, image, row, scrollable, slider, space, svg, text,
-    toggler, tooltip,
+    Column, Row, button, canvas, column, container, image, mouse_area, row, scrollable, slider,
+    space, stack, svg, text, toggler, tooltip,
 };
 use iced::{Alignment, Color, ContentFit, Element, Font, Length};
 use otonari_design::{radius, space as gap};
 
 use super::icon::Icon;
+use super::playing::{Bars, Ring};
 use super::style::Look;
 
 pub const CONTROL: f32 = 36.0;
 const GLYPH: f32 = 18.0;
 const PLAY_GLYPH: f32 = 20.0;
+/// How far the ring of a room reaches beyond its play button.
+const AROUND: f32 = 4.0;
+const MARK: f32 = 14.0;
 
 pub const REGULAR: Font = Font::with_name("Noto Sans");
 pub const SEMIBOLD: Font = Font {
@@ -221,6 +226,30 @@ pub fn play_button<'a, M: Clone + 'a>(
     hint(control, if playing { "Pause" } else { "Play" }, look)
 }
 
+/// The [`play_button`] of a room, inside a ring that shows how much of the track is over. As
+/// large without a `share`, so that nothing jumps.
+pub fn room_play_button<'a, M: Clone + 'a>(
+    playing: bool,
+    share: Option<f32>,
+    side: f32,
+    look: Look,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    let whole = side + 2.0 * AROUND;
+    let color = look.lamp_text;
+    let ring = canvas(Ring { share, color }).width(whole).height(whole);
+    let button = play_button(playing, side, look, on_press.clone());
+    let both = stack![ring, container(button).center(whole)];
+    let Some(press) = on_press else {
+        return both.into();
+    };
+    // Otherwise the ring belongs to whatever is behind it.
+    mouse_area(both)
+        .interaction(Interaction::Pointer)
+        .on_press(press)
+        .into()
+}
+
 fn labelled<'a, M: 'a>(
     icon: Option<Icon>,
     label: impl IntoFragment<'a>,
@@ -276,12 +305,16 @@ pub fn pill<'a, M: Clone + 'a>(
         .into()
 }
 
-/// The mark of a room: a window with four panes, bright while it plays.
-pub fn window_mark<'a, M: 'a>(lit: bool, look: Look) -> Element<'a, M> {
+/// The mark of a room: a dark window with four panes, or bars while it plays.
+pub fn window_mark<'a, M: 'a>(lit: bool, is_still: bool, look: Look) -> Element<'a, M> {
+    if lit {
+        let color = look.lamp_text;
+        let bars = Bars { color, is_still };
+        return canvas(bars).width(MARK).height(MARK).into();
+    }
     let pane = move || {
         container(space().width(6).height(6)).style(move |_| {
-            let color = if lit { look.lamp_text } else { look.surface[2] };
-            let mut style = look.plain(color);
+            let mut style = look.plain(look.surface[2]);
             style.border.radius = 1.5.into();
             style
         })
