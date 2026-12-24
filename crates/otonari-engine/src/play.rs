@@ -475,7 +475,7 @@ impl Shared {
             }
             Action::Pause => match spotify.pause(device).await {
                 // Nothing plays yet, and what is being prepared is no longer wanted.
-                Err(SpotifyError::Refused { .. }) if is_starting => Ok(()),
+                Err(SpotifyError::Refused { .. } | SpotifyError::Down(_)) if is_starting => Ok(()),
                 paused => paused.map_err(failed),
             },
             Action::Seek { position_ms } => {

@@ -14,7 +14,8 @@ use crate::error::check;
 use crate::{ClientId, Endpoints, SpotifyError, Tokens};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
-const ATTEMPTS: u32 = 3;
+/// Before each further attempt while Spotify is down.
+const PAUSES: [Duration; 2] = [Duration::from_millis(300), Duration::from_secs(1)];
 /// Longer waits are reported instead: nobody looks at a spinner for a minute.
 const LONGEST_WAIT: Duration = Duration::from_secs(10);
 
@@ -107,7 +108,7 @@ impl Spotify {
         let session = &self.0;
         let mut access = self.access(None).await?;
         let mut renewed = false;
-        let mut attempt = 1;
+        let mut pauses = PAUSES.into_iter();
         loop {
             session.wait_if_blocked().await?;
             let response = session.request(&call, &access).await?;
@@ -121,10 +122,16 @@ impl Spotify {
                 Err(error) => error,
             };
             session.block(&error);
-            if attempt == ATTEMPTS || !matches!(error, SpotifyError::RateLimited(_)) {
+            let Some(pause) = pauses.next() else {
                 return Err(error);
+            };
+            match error {
+                // The block knows how long to wait.
+                SpotifyError::RateLimited(_) => {}
+                // A change may have been made despite the error.
+                SpotifyError::Down(_) if call.method == Method::GET => sleep(pause).await,
+                _ => return Err(error),
             }
-            attempt += 1;
         }
     }
 
