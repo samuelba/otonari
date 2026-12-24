@@ -375,7 +375,8 @@ async fn answer(
             line = Some(action.to_owned());
             // The first of the others goes on with a copy of the queue.
             let music = (room.queue.clone(), room.current, room.source.clone());
-            let was_playing = room.playing;
+            // It stops what is still loading.
+            let was_playing = room.playing && !room.lags();
             let follows = |other: &Room| other.follows.is_some_and(|(leader, _)| leader == id);
             let heir = ids.into_iter().find(|other| follows(&world.rooms[other]));
             if let Some(heir) = heir {

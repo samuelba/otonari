@@ -710,6 +710,7 @@ async fn controls_reach_the_speaker() {
             "ConfigureSleepTimer 01:30:00",
             "ConfigureSleepTimer",
             "SetAVTransportURI x-rincon:RINCON_B",
+            "GetTransportInfo",
             "BecomeCoordinatorOfStandaloneGroup",
         ]
     );

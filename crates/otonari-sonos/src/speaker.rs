@@ -5,9 +5,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use otonari_core::{DeviceId, Volume};
+use otonari_core::{DeviceId, Status, Volume};
 use reqwest::Method;
 use tokio::sync::Mutex;
+use tokio::time::{Instant, sleep};
 
 use crate::Network;
 use crate::error::SpeakerError;
@@ -32,6 +33,9 @@ pub const PORT: u16 = 1400;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// An older speaker answers only once it has found the music, or handed it over to another room.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a room that leaves its group waits for a song that is still loading.
+const LONGEST_LOADING: Duration = Duration::from_secs(5);
+const LOOK_AGAIN: Duration = Duration::from_millis(300);
 /// How much of a queue to read at once.
 const PAGE: u32 = 200;
 /// Where a room plays its queue from, followed by its ID.
@@ -163,10 +167,27 @@ impl Speaker {
     pub async fn leave(&self, left: impl FnOnce(Option<&DeviceId>)) -> Result<(), SpeakerError> {
         // What is being added right now would be missing in the copy.
         let _queueing = self.queueing.lock().await;
+        self.finish_loading().await;
         let answer = self.transport(LEAVE, &[]).await?;
         let heir = answer.get("DelegatedGroupCoordinatorID");
         left(heir.and_then(|id| id.parse().ok()).as_ref());
         Ok(())
+    }
+
+    /// Music that is still loading would stop in the other rooms.
+    async fn finish_loading(&self) {
+        let start = Instant::now();
+        while matches!(self.status().await, Ok(Some(Status::Loading)))
+            && start.elapsed() < LONGEST_LOADING
+        {
+            sleep(LOOK_AGAIN).await;
+        }
+    }
+
+    async fn status(&self) -> Result<Option<Status>, SpeakerError> {
+        let answer = self.transport("GetTransportInfo", &[]).await?;
+        let state = answer.get("CurrentTransportState");
+        Ok(state.and_then(|state| parse_status(state)))
     }
 
     /// Everything in the queue, up to 1000 tracks.

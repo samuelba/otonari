@@ -73,6 +73,9 @@ When the leader of a group leaves, another room goes on with the music and gets 
 The answer names it in `DelegatedGroupCoordinatorID`. With a Play:1 that took 6.6 seconds. A list
 that is still being added goes on in that room.
 
+Music that is still loading (`TRANSITIONING`) stops in the other rooms when the leader leaves. So
+Otonari waits until it plays, for up to 5 seconds.
+
 ## Starting a song quickly
 
 While an older speaker (Play:1, Play:3) plays, it needs about a second for every track that is added,

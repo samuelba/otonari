@@ -480,3 +480,19 @@ async fn an_old_list_does_not_replace_what_is_chosen_where_the_music_goes() {
     played.unwrap();
     assert_eq!(complete_list(&home, BEDROOM).await, songs);
 }
+
+#[tokio::test]
+async fn music_that_is_still_loading_goes_on_when_its_leader_leaves() {
+    let home = Home::set_up().await;
+    group_with_a_growing_list(&home).await;
+    let lag = Some(Duration::from_millis(600));
+    let room = |world: &mut World| world.rooms.get_mut("RINCON_OFFICE").unwrap().lag = lag;
+    room(&mut home.world.lock().unwrap());
+    home.play(OFFICE, &uri("track", 'k'), Some("sam"))
+        .await
+        .unwrap();
+    home.execute(OFFICE, Action::Leave).await.unwrap();
+    let world = home.world.lock().unwrap();
+    assert!(world.rooms["RINCON_BEDROOM"].playing);
+    assert!(!world.rooms["RINCON_OFFICE"].playing);
+}

@@ -274,12 +274,13 @@ impl Shared {
         }
     }
 
-    /// Forgets which song did not play before `since_ms`, because something else is heard now.
-    pub fn forget_trouble(&self, output: &OutputId, since_ms: u64) {
+    /// Forgets which song did not play before the command that began at `start_ms`, because something
+    /// else is heard now.
+    pub fn forget_trouble(&self, output: &OutputId, start_ms: u64) {
         self.publish(|state| {
             let old = state.outputs().get(output).filter(|output| {
                 let trouble = output.playback.trouble.as_ref();
-                trouble.is_some_and(|trouble| trouble.since_ms < since_ms)
+                trouble.is_some_and(|trouble| trouble.since_ms <= start_ms)
             });
             let forgotten = old.map(|output| Event::PlaybackChanged {
                 output: output.id.clone(),
