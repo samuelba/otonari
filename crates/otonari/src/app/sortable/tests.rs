@@ -49,18 +49,25 @@ fn drag(app: &App, down: f32, picture: &str, end: impl IntoIterator<Item = Event
     window.into_messages().collect()
 }
 
+fn drag_through_the_queue(page: &Page, name: &str) {
+    for (rows, before) in [(-2.0, 2), (2.0, 7), (99.0, 8), (-99.0, 0)] {
+        let picture = format!("drag-{name}-{before}");
+        let messages = drag(&on(page.clone()), rows * ROW, &picture, [RELEASE]);
+        let [Message::MoveInQueue(4, to)] = messages.as_slice() else {
+            panic!("{messages:?}")
+        };
+        assert_eq!(*to, before);
+    }
+}
+
 #[test]
 fn a_song_is_dragged_through_the_queue() {
-    for (page, name) in [(Page::Queue, "queue"), (Page::Playing, "playing")] {
-        for (rows, before) in [(-2.0, 2), (2.0, 7), (99.0, 8), (-99.0, 0)] {
-            let picture = format!("drag-{name}-{before}");
-            let messages = drag(&on(page.clone()), rows * ROW, &picture, [RELEASE]);
-            let [Message::MoveInQueue(4, to)] = messages.as_slice() else {
-                panic!("{messages:?}")
-            };
-            assert_eq!(*to, before);
-        }
-    }
+    drag_through_the_queue(&Page::Queue, "queue");
+}
+
+#[test]
+fn a_song_is_dragged_through_the_queue_beside_the_player() {
+    drag_through_the_queue(&Page::Playing, "playing");
 }
 
 #[test]
