@@ -14,7 +14,7 @@ const LONGEST_SLEEP: u16 = 24 * 60 - 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidCommand {
-    #[error("queue between 1 and {MAX_MEDIA} items, not {0}")]
+    #[error("choose between 1 and {MAX_MEDIA} items, not {0}")]
     MediaCount(usize),
     #[error("a room cannot join itself")]
     JoinsItself,
@@ -22,12 +22,16 @@ pub enum InvalidCommand {
     SleepsTooLong(NonZeroU16),
 }
 
-/// Between 1 and 500 things to play.
+/// Between 1 and 500 things to play or to put into a playlist.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<MediaUri>", into = "Vec<MediaUri>")]
 pub struct MediaList(Vec<MediaUri>);
 
 impl MediaList {
+    pub fn one(media: MediaUri) -> Self {
+        Self(vec![media])
+    }
+
     pub fn as_slice(&self) -> &[MediaUri] {
         &self.0
     }

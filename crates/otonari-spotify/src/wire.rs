@@ -123,6 +123,7 @@ pub struct Saved {
 
 #[derive(Deserialize)]
 pub struct Owner {
+    id: Option<String>,
     display_name: Option<String>,
 }
 
@@ -155,9 +156,21 @@ pub struct Collection {
     #[serde(default)]
     artists: Vec<Named>,
     owner: Option<Owner>,
+    #[serde(default)]
+    collaborative: bool,
 }
 
 impl Collection {
+    /// Also tells whether the account called `id` may change it.
+    pub fn entry_for(self, id: Option<&str>) -> Entry {
+        let owner = self.owner.as_ref().and_then(|owner| owner.id.as_deref());
+        let can_change = self.collaborative || owner.is_some() && owner == id;
+        Entry {
+            can_change,
+            ..self.entry()
+        }
+    }
+
     pub fn entry(self) -> Entry {
         let owner = self.owner.and_then(|owner| owner.display_name);
         Entry {
@@ -165,6 +178,7 @@ impl Collection {
             title: self.name,
             subtitle: owner.unwrap_or_else(|| names(&self.artists)),
             art_url: art(self.images),
+            can_change: false,
         }
     }
 }

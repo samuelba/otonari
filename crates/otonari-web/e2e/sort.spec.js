@@ -12,7 +12,7 @@ const rows = (page) => page.getByRole("main").locator(".tracks .track");
 const titles = (page) => rows(page).locator(".title").allTextContents();
 const grip = (page, row) => rows(page).nth(row).getByRole("button", { name: /^Move / });
 const commands = (sent) => sent.filter(({ path }) => path === "/api/command").map(({ body }) => body.action);
-const changes = (sent) => sent.filter(({ path }) => path === "/api/rearrange").map(({ body }) => body.change);
+const changes = (sent) => sent.filter(({ path }) => path === "/api/change-playlist").map(({ body }) => body.change);
 
 const moved = (from, before) => {
   const titles = [...TITLES];
@@ -163,10 +163,12 @@ test("a song of an own playlist is dragged to another place", async ({ page }) =
   await lift(page, 5, -2);
   await page.mouse.up();
   await expect.poll(() => titles(page)).toEqual(moved(5, 3));
-  await expect.poll(() => changes(sent)).toEqual([{ playlist: uri("playlist", 1), position: 6, before: 3, version: "first" }]);
+  await expect.poll(() => changes(sent)).toEqual([
+    { playlist: uri("playlist", 1), step: { type: "move", position: 6, before: 3 }, version: "first" },
+  ]);
   await lift(page, 0, 1);
   await page.mouse.up();
-  await expect.poll(() => changes(sent).at(-1)).toMatchObject({ position: 0, before: 2, version: "second" });
+  await expect.poll(() => changes(sent).at(-1)).toMatchObject({ step: { position: 0, before: 2 }, version: "second" });
 });
 
 test("a playlist that was not changed is loaded again", async ({ page }) => {
@@ -192,8 +194,8 @@ test("a second change of a playlist waits for the first one", async ({ page }) =
   expect(changes(sent)).toHaveLength(1);
   confirm();
   await expect.poll(() => changes(sent)).toMatchObject([
-    { position: 0, before: 2, version: "first" },
-    { position: 1, before: 3, version: "second" },
+    { step: { position: 0, before: 2 }, version: "first" },
+    { step: { position: 1, before: 3 }, version: "second" },
   ]);
   await expect.poll(() => titles(page)).toEqual(moved(0, 3));
 });

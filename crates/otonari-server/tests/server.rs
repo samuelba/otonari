@@ -119,7 +119,8 @@ async fn nothing_private_is_told_without_the_password() {
         (Method::POST, "/api/command"),
         (Method::POST, "/api/ask"),
         (Method::POST, "/api/save"),
-        (Method::POST, "/api/rearrange"),
+        (Method::POST, "/api/change-playlist"),
+        (Method::POST, "/api/edit-playlists"),
         (Method::POST, "/api/setup"),
         (Method::POST, "/api/agent-key"),
         (Method::POST, "/api/sonos-accounts"),
@@ -405,12 +406,23 @@ async fn problems_are_told_as_sentences() {
         StatusCode::NOT_FOUND
     );
     let playlist = "spotify:playlist:0000000000000000000001";
-    let change = json!({"playlist": playlist, "position": 1, "before": 0, "version": "v1"});
-    let rearrange = json!({"profile": "sam", "change": change});
+    let step = json!({"type": "move", "position": 1, "before": 0});
+    let change = json!({"playlist": playlist, "step": step, "version": "v1"});
+    let change = json!({"profile": "sam", "change": change});
     assert_eq!(
-        site.post(&session, "/api/rearrange", rearrange).await.0,
+        site.post(&session, "/api/change-playlist", change).await.0,
         StatusCode::NOT_FOUND
     );
+    for (name, songs, expected) in [
+        ("Rain", 1, StatusCode::NOT_FOUND),
+        (" ", 1, StatusCode::UNPROCESSABLE_ENTITY),
+        ("Rain", 501, StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let edit = json!({"type": "create", "name": name, "media": vec![track; songs]});
+        let edit = json!({"profile": "sam", "edit": edit});
+        let answer = site.post(&session, "/api/edit-playlists", edit).await;
+        assert_eq!(answer.0, expected);
+    }
 }
 
 #[tokio::test]

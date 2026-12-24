@@ -65,6 +65,11 @@ impl MediaUri {
     pub fn id(&self) -> &str {
         &self.id
     }
+
+    /// The address to share.
+    pub fn link(&self) -> String {
+        format!("{LINK_PREFIX}{}/{}", self.kind.as_str(), self.id)
+    }
 }
 
 impl FromStr for MediaUri {
@@ -134,6 +139,7 @@ mod tests {
             assert_eq!(uri.to_string(), text);
             assert_eq!(uri.id(), ID);
             assert_eq!(uri.kind().as_str(), kind);
+            assert_eq!(uri.link().parse(), Ok(uri));
         }
     }
 

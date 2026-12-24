@@ -160,7 +160,7 @@ export async function household(page, { first = snapshot(), setup = {}, queue = 
     sent.push({ path: url.pathname, body });
     const error = await refuse?.(body);
     if (error) return json({ error }, 502);
-    return url.pathname === "/api/rearrange" ? json({ version: "second" }) : route.fulfill({ status: 204 });
+    return url.pathname === "/api/change-playlist" ? json({ version: "second" }) : route.fulfill({ status: 204 });
   });
   return { sent, tell: (event) => socket.send(JSON.stringify(event)), drop: () => socket.close() };
 }

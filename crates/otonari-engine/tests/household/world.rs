@@ -11,8 +11,8 @@ use axum::extract::{Form, Request, State};
 use axum::http::{Response, StatusCode};
 use axum::routing::post;
 pub use otonari_core::{
-    Action, Answer, Command, Event, OutputId, PlayMode, ProfileId, Query, Rearrangement, Status,
-    Volume, Within,
+    Action, Answer, Command, Edit, Event, OutputId, PlayMode, PlaylistChange, ProfileId, Query,
+    Status, Step, Volume, Within,
 };
 pub use otonari_engine::{Config, Engine, EngineError, Pace, Settings, Store};
 use otonari_sonos::monitor::Timing;

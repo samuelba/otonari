@@ -1,6 +1,9 @@
 //! Search, the account's library, and what is inside albums, artists and playlists.
 
-use otonari_core::{Entry, Item, MediaKind, MediaUri, Order, Page, Rearrangement, SearchResults};
+use otonari_core::{
+    Edit, Entry, Item, MediaKind, MediaUri, Order, Page, PlaylistChange, PlaylistName,
+    SearchResults, Step,
+};
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
@@ -16,6 +19,8 @@ const LIMIT: u32 = 50;
 const PLAYLIST_LIMIT: u32 = 100;
 const LIBRARY_BATCH: usize = 40;
 const PLAYLIST_BATCH: usize = 100;
+/// More would take too much of the allowance.
+const MOST_ADDED: usize = 2000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Account {
@@ -98,8 +103,11 @@ impl Spotify {
     }
 
     pub async fn playlists(&self, offset: u32) -> Result<Page<Entry>, SpotifyError> {
-        let page = self.list("/me/playlists", LIMIT, offset).await?;
-        Ok(page.page(entry))
+        let page = self.list("/me/playlists", LIMIT, offset);
+        let (page, account) = tokio::join!(page, self.account_id());
+        // They can be shown without knowing whose they are.
+        let account = account.ok();
+        Ok(page?.page(|playlist: Collection| Some(playlist.entry_for(account))))
     }
 
     pub async fn recent_tracks(&self) -> Result<Vec<Item>, SpotifyError> {
@@ -120,8 +128,7 @@ impl Spotify {
         Ok(self.top("artists", period).await?.page(entry).items)
     }
 
-    /// What is inside an album or playlist. Spotify hides its own playlists from apps and answers
-    /// with "not found"; they can still be played.
+    /// What is inside an album or playlist. Spotify's own playlists are [`SpotifyError::Hidden`].
     pub async fn tracks(&self, of: &MediaUri, offset: u32) -> Result<Page<Item>, SpotifyError> {
         let id = of.id();
         match of.kind() {
@@ -133,7 +140,7 @@ impl Spotify {
                 } else {
                     (list.await, None)
                 };
-                let (page, places) = list?.placed(Row::playable);
+                let (page, places) = list.map_err(hidden)?.placed(Row::playable);
                 let order = Some(Order { places, version });
                 Ok(Page { order, ..page })
             }
@@ -195,47 +202,91 @@ impl Spotify {
         Ok(saved)
     }
 
-    /// Makes a private playlist.
-    pub async fn create_playlist(
+    /// Makes, renames or fills a playlist. Returns which one.
+    pub async fn edit(&self, edit: &Edit) -> Result<MediaUri, SpotifyError> {
+        match edit {
+            Edit::Create { name, media } => {
+                // First, so that no empty playlist is left when this fails.
+                let tracks = self.tracks_in(media.as_slice()).await?;
+                self.create_playlist(name, &tracks).await
+            }
+            Edit::Rename { playlist, name } => {
+                let path = playlist_path(playlist)?;
+                let call = Call::new(Method::PUT, path).body(json!({"name": name}));
+                self.send(call).await?;
+                Ok(playlist.clone())
+            }
+            Edit::Add { playlist, media } => {
+                let tracks = self.tracks_in(media.as_slice()).await?;
+                self.add_to_playlist(playlist, &tracks).await?;
+                Ok(playlist.clone())
+            }
+        }
+    }
+
+    /// `media` with the tracks of albums and playlists instead of these.
+    async fn tracks_in(&self, media: &[MediaUri]) -> Result<Vec<MediaUri>, SpotifyError> {
+        let mut tracks = Vec::with_capacity(media.len());
+        for uri in media {
+            if matches!(uri.kind(), MediaKind::Track | MediaKind::Episode) {
+                tracks.push(uri.clone());
+                continue;
+            }
+            let mut next = Some(0);
+            while let Some(offset) = next {
+                let page = self.tracks(uri, offset).await?;
+                tracks.extend(page.items.into_iter().filter_map(|item| item.uri));
+                next = page.next;
+                if tracks.len() > MOST_ADDED {
+                    return Err(SpotifyError::TooMany(MOST_ADDED));
+                }
+            }
+        }
+        Ok(tracks)
+    }
+
+    async fn create_playlist(
         &self,
-        name: &str,
+        name: &PlaylistName,
         tracks: &[MediaUri],
     ) -> Result<MediaUri, SpotifyError> {
         let call =
             Call::new(Method::POST, "/me/playlists").body(json!({"name": name, "public": false}));
         let Created { uri } = self.fetch(call).await?;
-        self.add_to_playlist(&uri, tracks).await?;
+        let added = self.add_to_playlist(&uri, tracks).await;
+        added.map_err(incomplete)?;
         Ok(uri)
     }
 
-    pub async fn add_to_playlist(
+    async fn add_to_playlist(
         &self,
         playlist: &MediaUri,
         tracks: &[MediaUri],
     ) -> Result<(), SpotifyError> {
-        if playlist.kind() != MediaKind::Playlist {
-            return Err(SpotifyError::Unsupported(playlist.kind()));
-        }
-        for batch in tracks.chunks(PLAYLIST_BATCH) {
-            let path = format!("/playlists/{}/items", playlist.id());
-            self.send(Call::new(Method::POST, path).body(json!({"uris": batch})))
-                .await?;
+        let path = format!("{}/items", playlist_path(playlist)?);
+        for (index, batch) in tracks.chunks(PLAYLIST_BATCH).enumerate() {
+            let call = Call::new(Method::POST, &*path).body(json!({"uris": batch}));
+            let added = self.send(call).await;
+            added.map_err(|error| if index > 0 { incomplete(error) } else { error })?;
         }
         Ok(())
     }
 
-    /// Puts a track of a playlist somewhere else. Returns the new version of the playlist.
-    pub async fn rearrange(&self, change: &Rearrangement) -> Result<String, SpotifyError> {
-        let playlist = &change.playlist;
-        if playlist.kind() != MediaKind::Playlist {
-            return Err(SpotifyError::Unsupported(playlist.kind()));
-        }
-        let path = format!("/playlists/{}/items", playlist.id());
-        let call = Call::new(Method::PUT, path).body(json!({
-            "range_start": change.position,
-            "insert_before": change.before,
-            "snapshot_id": change.version,
-        }));
+    /// Moves a track of a playlist or takes it out. Returns the new version of the playlist.
+    pub async fn change_playlist(&self, change: &PlaylistChange) -> Result<String, SpotifyError> {
+        let path = format!("{}/items", playlist_path(&change.playlist)?);
+        let version = &change.version;
+        let call = match &change.step {
+            Step::Move { position, before } => Call::new(Method::PUT, path).body(json!({
+                "range_start": position,
+                "insert_before": before,
+                "snapshot_id": version,
+            })),
+            Step::Remove { track } => Call::new(Method::DELETE, path).body(json!({
+                "items": [{"uri": track}],
+                "snapshot_id": version,
+            })),
+        };
         let Versioned { snapshot_id } = self.fetch(call).await?;
         Ok(snapshot_id)
     }
@@ -269,6 +320,27 @@ impl Spotify {
 #[allow(clippy::unnecessary_wraps)]
 fn entry(collection: Collection) -> Option<Entry> {
     Some(collection.entry())
+}
+
+fn playlist_path(playlist: &MediaUri) -> Result<String, SpotifyError> {
+    match playlist.kind() {
+        MediaKind::Playlist => Ok(format!("/playlists/{}", playlist.id())),
+        kind => Err(SpotifyError::Unsupported(kind)),
+    }
+}
+
+fn incomplete(error: SpotifyError) -> SpotifyError {
+    match error {
+        error @ SpotifyError::Incomplete(_) => error,
+        error => SpotifyError::Incomplete(Box::new(error)),
+    }
+}
+
+fn hidden(error: SpotifyError) -> SpotifyError {
+    match error {
+        SpotifyError::Refused { status: 404, .. } => SpotifyError::Hidden,
+        error => error,
+    }
 }
 
 fn joined(media: &[MediaUri]) -> String {

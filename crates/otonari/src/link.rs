@@ -5,7 +5,7 @@ use std::path::Path;
 use futures::{SinkExt as _, Stream};
 use otonari_core::api::{SonosAccount, sentence as text};
 use otonari_core::{
-    Action, Answer, Command, Event, MediaUri, OutputId, ProfileId, Query, Queue, Rearrangement,
+    Action, Answer, Command, Event, MediaUri, OutputId, PlaylistChange, ProfileId, Query, Queue,
     Volume,
 };
 use otonari_engine::{Engine, EngineError, Settings};
@@ -122,9 +122,14 @@ impl Link {
     }
 
     /// Returns the new version of the playlist.
-    pub async fn rearrange(self, profile: ProfileId, change: Rearrangement) -> Result<String> {
+    pub async fn change_playlist(
+        self,
+        profile: ProfileId,
+        change: PlaylistChange,
+    ) -> Result<String> {
         let engine = self.changing()?;
-        engine.rearrange(&profile, &change).await.map_err(text)
+        let version = engine.change_playlist(&profile, &change).await;
+        version.map_err(text)
     }
 
     pub async fn queue(self, output: OutputId) -> Result<Queue> {
@@ -185,14 +190,17 @@ mod tests {
         assert_eq!(played.unwrap_err(), refused);
         let saved = link.clone().save(sam.clone(), song, true).await;
         assert_eq!(saved.unwrap_err(), refused);
-        let change = Rearrangement {
-            playlist: "spotify:playlist:0000000000000000000001".parse().unwrap(),
-            position: 1,
-            before: 0,
+        let playlist: MediaUri = "spotify:playlist:0000000000000000000001".parse().unwrap();
+        let change = PlaylistChange {
+            playlist,
+            step: otonari_core::Step::Move {
+                position: 1,
+                before: 0,
+            },
             version: "v1".into(),
         };
-        let rearranged = link.clone().rearrange(sam.clone(), change).await;
-        assert_eq!(rearranged.unwrap_err(), refused);
+        let changed = link.clone().change_playlist(sam.clone(), change).await;
+        assert_eq!(changed.unwrap_err(), refused);
         assert_eq!(link.clone().sonos_accounts().await.unwrap_err(), refused);
         let linked = link.clone().link_sonos(sam, 1).await;
         assert_eq!(linked.unwrap_err(), refused);

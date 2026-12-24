@@ -68,6 +68,7 @@ fn entry(kind: &str, number: usize, title: &str, subtitle: &str) -> Entry {
         title: title.to_owned(),
         subtitle: subtitle.to_owned(),
         art_url: (number % 5 != 4).then(|| format!("cover-{}", number % 7)),
+        can_change: kind == "playlist" && subtitle == "Alex",
     }
 }
 

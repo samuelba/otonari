@@ -8,8 +8,8 @@ use iced::widget::operation;
 use iced::{Task, window};
 use otonari_core::client::{HOME, Shelf, foresee, outcome};
 use otonari_core::{
-    Action, Answer, Event, MediaKind, MediaUri, OutputId, PlayMode, Playback, Profile, ProfileId,
-    Query, Queue, Rearrangement, Status, Volume,
+    Action, Answer, Event, MediaKind, MediaUri, OutputId, PlayMode, Playback, PlaylistChange,
+    Profile, ProfileId, Query, Queue, Status, Volume,
 };
 
 use super::art::{self, Key as CoverKey};
@@ -74,8 +74,7 @@ impl App {
                 return self.refresh_queue();
             }
             Message::Loaded(profile, shelf, offset, answer) => {
-                self.shelves
-                    .loaded(&profile, &shelf, offset, answer, now_ms());
+                return self.loaded(&profile, &shelf, offset, answer);
             }
             Message::More(shelf) => return self.load_more(shelf),
             Message::Search(text) => return self.type_search(text),
@@ -97,7 +96,9 @@ impl App {
             Message::Do(output, action) => return self.execute(output, action),
             Message::MoveInQueue(from, before) => return self.move_in_queue(from, before),
             Message::Rearrange(shelf, from, before) => return self.rearrange(&shelf, from, before),
-            Message::Rearranged(who, list, done) => return self.rearranged(&who, &list, done),
+            Message::PlaylistChanged(who, list, done) => {
+                return self.playlist_changed(&who, &list, done);
+            }
             Message::Scroll(list, y) => return scroll(list, y),
             Message::Done(command, done) => {
                 let settled = self.presses.settle(&self.state, command, done.is_ok());
@@ -255,6 +256,23 @@ impl App {
         )
     }
 
+    fn loaded(
+        &mut self,
+        profile: &ProfileId,
+        shelf: &Shelf,
+        offset: u32,
+        answer: Result<Answer, String>,
+    ) -> Task<Message> {
+        let is_stale = self
+            .shelves
+            .loaded(profile, shelf, offset, answer, now_ms());
+        if is_stale {
+            self.open_shelves()
+        } else {
+            Task::none()
+        }
+    }
+
     fn type_search(&mut self, text: String) -> Task<Message> {
         self.search.generation += 1;
         self.search.text = text;
@@ -366,19 +384,19 @@ impl App {
         &self,
         profile: &ProfileId,
         shelf: &Shelf,
-        change: Option<Rearrangement>,
+        change: Option<PlaylistChange>,
     ) -> Task<Message> {
         let Some(change) = change else {
             return Task::none();
         };
         let (profile, shelf) = (profile.clone(), shelf.clone());
-        let version = self.link.clone().rearrange(profile.clone(), change);
+        let version = self.link.clone().change_playlist(profile.clone(), change);
         Task::perform(version, move |version| {
-            Message::Rearranged(profile.clone(), shelf.clone(), version)
+            Message::PlaylistChanged(profile.clone(), shelf.clone(), version)
         })
     }
 
-    fn rearranged(
+    fn playlist_changed(
         &mut self,
         profile: &ProfileId,
         shelf: &Shelf,
@@ -386,11 +404,11 @@ impl App {
     ) -> Task<Message> {
         match version {
             Ok(version) => {
-                let next = self.shelves.rearranged(profile, shelf, Some(version));
+                let next = self.shelves.changed(profile, shelf, Some(version));
                 self.send_change(profile, shelf, next)
             }
             Err(error) => {
-                self.shelves.rearranged(profile, shelf, None);
+                self.shelves.changed(profile, shelf, None);
                 self.say(error);
                 self.open_shelves()
             }
@@ -521,8 +539,9 @@ impl App {
             return Task::none();
         };
         self.heart = Some((viewer.clone(), uri.clone(), saved));
-        self.shelves.outdated(&viewer, &Shelf::Liked);
-        Task::perform(self.link.clone().save(viewer, uri, saved), Message::Hearted)
+        self.shelves.saved(&viewer, &uri, saved);
+        let save = self.link.clone().save(viewer, uri, saved);
+        Task::batch([Task::perform(save, Message::Hearted), self.open_shelves()])
     }
 
     fn load_covers(&mut self) -> Task<Message> {

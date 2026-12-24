@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use otonari_core::api::{Ask, PlaylistVersion, Rearrange, Save};
+use otonari_core::api::{Ask, ChangePlaylist, PlaylistVersion, Save};
 use otonari_core::client::Shelf;
 use otonari_core::{Action, Answer, MediaKind, MediaUri, OutputId, ProfileId, Query, Queue};
 
@@ -18,9 +18,11 @@ impl App {
         self.noted(api::post("/api/ask", &Ask { profile, query }).await)
     }
 
-    /// Loads `shelf` unless it was just loaded. In an effect, again after each login.
+    /// Loads `shelf` unless it was just loaded. In an effect, again after each login and whenever a
+    /// library changed.
     pub fn open(self, shelf: Shelf) {
         self.source.track();
+        self.library_changes.track();
         let Some(viewer) = self.viewer.get() else {
             return;
         };
@@ -49,8 +51,12 @@ impl App {
         spawn_local(async move {
             let answer = self.ask(viewer.clone(), shelf.query(offset)).await;
             let now = self.now_ms();
-            self.shelves
-                .update(|shelves| shelves.loaded(&viewer, &shelf, offset, answer, now));
+            let is_stale = self
+                .shelves
+                .try_update(|shelves| shelves.loaded(&viewer, &shelf, offset, answer, now));
+            if is_stale == Some(true) {
+                self.open(shelf);
+            }
         });
     }
 
@@ -65,18 +71,18 @@ impl App {
         let mut next = change.flatten();
         spawn_local(async move {
             while let Some(change) = next.take() {
-                let ask = Rearrange {
+                let ask = ChangePlaylist {
                     profile: profile.clone(),
                     change,
                 };
-                let answer = api::post::<PlaylistVersion>("/api/rearrange", &ask).await;
+                let answer = api::post::<PlaylistVersion>("/api/change-playlist", &ask).await;
                 let (version, error) = match self.noted(answer) {
                     Ok(PlaylistVersion { version }) => (Some(version), None),
                     Err(error) => (None, Some(error)),
                 };
                 let after = self
                     .shelves
-                    .try_update(|shelves| shelves.rearranged(&profile, &shelf, version));
+                    .try_update(|shelves| shelves.changed(&profile, &shelf, version));
                 next = after.flatten();
                 if let Some(error) = error {
                     self.say(error);
@@ -260,7 +266,8 @@ impl App {
         };
         self.heart.set(Some((profile.clone(), uri.clone(), saved)));
         self.shelves
-            .update(|shelves| shelves.outdated(&profile, &Shelf::Liked));
+            .update(|shelves| shelves.saved(&profile, &uri, saved));
+        self.library_changes.update(|count| *count += 1);
         spawn_local(async move {
             let save = Save {
                 profile: profile.clone(),

@@ -38,7 +38,7 @@ pub fn Contents(#[prop(into)] shelf: Signal<Shelf>) -> impl IntoView {
         let shelves = app.shelves.read();
         shelf.with(|shelf| {
             let list = shelves.get(viewer.as_ref(), shelf);
-            list.is_some_and(List::can_rearrange)
+            list.is_some_and(List::can_change)
         })
     });
     let put = move |from, before| app.rearrange(shelf.get_untracked(), from, before);
@@ -110,7 +110,7 @@ impl Mark {
     fn of(list: &List) -> Self {
         let is_empty = list.tracks.is_empty() && list.entries.is_empty();
         Self {
-            next: list.next,
+            next: list.following(),
             is_empty,
             // Only matters while there is nothing to show.
             loading: is_empty && list.loading,

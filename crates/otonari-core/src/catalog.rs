@@ -1,10 +1,11 @@
 //! What search and libraries show.
 
 use std::num::NonZeroU32;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Item, MediaUri};
+use crate::{Item, MediaList, MediaUri};
 
 /// An album, artist or playlist.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,6 +15,9 @@ pub struct Entry {
     /// Who made it. Empty for artists.
     pub subtitle: String,
     pub art_url: Option<String>,
+    /// Whether it is a playlist that this account may change. Only the account's library tells.
+    #[serde(default)]
+    pub can_change: bool,
 }
 
 /// Part of a longer list.
@@ -33,20 +37,98 @@ pub struct Order {
     /// The position of each track, counted from 0. What nothing can play is not shown, so there may
     /// be gaps.
     pub places: Vec<u32>,
-    /// What a [`Rearrangement`] has to name. Only the first part has one, and only when the account
+    /// What a [`PlaylistChange`] has to name. Only the first part has one, and only when the account
     /// may change the playlist.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
 }
 
-/// Puts the track at `position` of a playlist in front of the one at `before`, both counted from 0.
+/// Changes the tracks of a playlist as it was in `version`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Rearrangement {
+pub struct PlaylistChange {
     pub playlist: MediaUri,
-    pub position: u32,
-    pub before: u32,
+    pub step: Step,
     pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Step {
+    /// Puts the track at `position` in front of the one at `before`, both counted from 0.
+    Move { position: u32, before: u32 },
+    /// Takes a track out, wherever it is: Spotify no longer lets apps name only one of its places.
+    Remove { track: MediaUri },
+}
+
+/// The most Spotify takes.
+const LONGEST_NAME: usize = 100;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a playlist needs a name with 1 to {LONGEST_NAME} letters")]
+pub struct InvalidPlaylistName;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct PlaylistName(String);
+
+impl PlaylistName {
+    /// Shortens `title` when it is too long. `None` when there is nothing in it.
+    pub fn from_title(title: &str) -> Option<Self> {
+        let title: String = title.trim().chars().take(LONGEST_NAME).collect();
+        title.parse().ok()
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for PlaylistName {
+    type Err = InvalidPlaylistName;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        let name = name.trim();
+        if (1..=LONGEST_NAME).contains(&name.chars().count()) {
+            Ok(Self(name.to_owned()))
+        } else {
+            Err(InvalidPlaylistName)
+        }
+    }
+}
+
+impl TryFrom<String> for PlaylistName {
+    type Error = InvalidPlaylistName;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        name.parse()
+    }
+}
+
+impl From<PlaylistName> for String {
+    fn from(name: PlaylistName) -> Self {
+        name.0
+    }
+}
+
+/// Changes the playlists of somebody. Albums and playlists in `media` stand for their tracks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Edit {
+    /// Makes a private playlist.
+    Create {
+        name: PlaylistName,
+        media: MediaList,
+    },
+    Rename {
+        playlist: MediaUri,
+        name: PlaylistName,
+    },
+    /// Adds to the end.
+    Add {
+        playlist: MediaUri,
+        media: MediaList,
+    },
 }
 
 /// Where the track at `place` is after the one at `from` was put in front of the one at `before`.
@@ -227,6 +309,18 @@ mod tests {
             let (position, before) = (position.try_into().unwrap(), before.try_into().unwrap());
             assert_eq!(queue("abcd", 1).rearranged(position, before), None);
         }
+    }
+
+    #[test]
+    fn a_playlist_has_a_short_name() {
+        let name = |name: &str| name.parse::<PlaylistName>();
+        assert_eq!(name("  Rain ").unwrap().as_str(), "Rain");
+        assert!(name(" ").is_err() && name(&"ö".repeat(101)).is_err());
+        assert!(name(&"ö".repeat(100)).is_ok());
+        let long = PlaylistName::from_title(&"ö".repeat(101)).unwrap();
+        assert_eq!(long.as_str().chars().count(), 100);
+        assert_eq!(PlaylistName::from_title("  "), None);
+        assert!(serde_json::from_str::<PlaylistName>(r#""""#).is_err());
     }
 
     #[test]

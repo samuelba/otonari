@@ -9,7 +9,9 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{Form, Request, State};
 use axum::http::{Response, StatusCode};
 use axum::routing::post;
-use otonari_core::{DeviceId, MediaUri, Rearrangement, Repeat, Status, Volume};
+use otonari_core::{
+    DeviceId, Edit, MediaList, MediaUri, PlaylistChange, Repeat, Status, Step, Volume,
+};
 use otonari_spotify::{Endpoints, Login, Period, Spotify, SpotifyError, Start, Tokens};
 use serde_json::{Value, json};
 
@@ -28,6 +30,8 @@ struct Fake {
     answers: BTreeMap<&'static str, Value>,
     /// Sent before anything else, once each: status, `Retry-After` and body.
     failures: Vec<(u16, u64, Value)>,
+    /// How many more changes work.
+    refuse_after: Option<usize>,
     /// `METHOD path?query body`
     log: Vec<String>,
 }
@@ -81,6 +85,14 @@ async fn api(State(fake): State<Shared>, request: Request) -> Response<Body> {
         let mut answer = json_answer(status, &body);
         answer.headers_mut().insert("Retry-After", wait.into());
         return answer;
+    }
+    if parts.method != "GET"
+        && let Some(left) = &mut fake.refuse_after
+    {
+        if *left == 0 {
+            return json_answer(403, &json!({"error": {"message": "no"}}));
+        }
+        *left -= 1;
     }
     if parts.headers["authorization"] != format!("Bearer {}", fake.access) {
         return json_answer(
@@ -435,25 +447,44 @@ async fn a_playlist_shows_even_if_nobody_knows_who_may_change_it() {
 }
 
 #[tokio::test]
-async fn a_track_moves_within_a_playlist() {
+async fn a_track_moves_within_a_playlist_and_leaves_it() {
     let path = "/playlists/pppppppppppppppppppppp/items";
     let (spotify, fake) = start(&[(path, json!({"snapshot_id": "v2"}))]).await;
-    let mut change = Rearrangement {
+    let mut change = PlaylistChange {
         playlist: uri("playlist", 'p'),
-        position: 4,
-        before: 1,
+        step: Step::Move {
+            position: 4,
+            before: 1,
+        },
         version: "v1".into(),
     };
-    assert_eq!(spotify.rearrange(&change).await.unwrap(), "v2");
+    assert_eq!(spotify.change_playlist(&change).await.unwrap(), "v2");
+    let track = uri("track", 'a');
+    change.step = Step::Remove {
+        track: track.clone(),
+    };
+    assert_eq!(spotify.change_playlist(&change).await.unwrap(), "v2");
     assert_eq!(
         log(&fake),
-        [format!(
-            "PUT /v1{path} {{\"insert_before\":1,\"range_start\":4,\"snapshot_id\":\"v1\"}}"
-        )]
+        [
+            format!(
+                "PUT /v1{path} {{\"insert_before\":1,\"range_start\":4,\"snapshot_id\":\"v1\"}}"
+            ),
+            format!(
+                "DELETE /v1{path} {{\"items\":[{{\"uri\":\"{track}\"}}],\"snapshot_id\":\"v1\"}}"
+            ),
+        ]
     );
     change.playlist = uri("album", 'l');
-    let error = spotify.rearrange(&change).await.unwrap_err();
+    let error = spotify.change_playlist(&change).await.unwrap_err();
     assert!(matches!(error, SpotifyError::Unsupported(_)));
+}
+
+#[tokio::test]
+async fn a_hidden_playlist_says_so() {
+    let (spotify, _) = start(&[]).await;
+    let error = spotify.tracks(&uri("playlist", 'p'), 0).await.unwrap_err();
+    assert!(matches!(error, SpotifyError::Hidden));
 }
 
 #[tokio::test]
@@ -511,8 +542,11 @@ async fn the_library_is_read() {
     assert_eq!(artists[0].title, "Top");
     let albums = spotify.artist_albums(&uri("artist", 'r'), 0).await.unwrap();
     assert_eq!(albums.items.len(), 1);
-    assert!(log(&fake)[3].contains("time_range=short_term"));
-    assert!(log(&fake)[4].contains("time_range=long_term"));
+    let log = log(&fake);
+    for period in ["short_term", "long_term"] {
+        let asked = format!("time_range={period}");
+        assert!(log.iter().any(|line| line.contains(&asked)));
+    }
 }
 
 #[tokio::test]
@@ -537,16 +571,115 @@ async fn saving_goes_in_batches() {
 async fn new_playlists_are_private() {
     let playlist = uri("playlist", 'p');
     let (spotify, fake) = start(&[("/me/playlists", json!({"uri": playlist}))]).await;
-    let made = spotify.create_playlist("Night", &[uri("track", 'a')]).await;
-    assert_eq!(made.unwrap(), playlist);
+    let create = Edit::Create {
+        name: "Night".parse().unwrap(),
+        media: MediaList::one(uri("track", 'a')),
+    };
+    assert_eq!(spotify.edit(&create).await.unwrap(), playlist);
     let log = log(&fake);
     assert_eq!(
         log[0],
         r#"POST /v1/me/playlists {"name":"Night","public":false}"#
     );
     assert!(log[1].starts_with("POST /v1/playlists/pppppppppppppppppppppp/items {\"uris\":["));
+}
+
+#[tokio::test]
+async fn a_whole_album_goes_into_a_playlist() {
     let album = uri("album", 'l');
-    assert!(spotify.add_to_playlist(&album, &[]).await.is_err());
+    let about = json!({"uri": album, "name": "The Album", "artists": []});
+    let songs = json!({"items": [track('a'), track('b')]});
+    let (spotify, fake) = start(&[
+        ("/albums/llllllllllllllllllllll", about),
+        ("/albums/llllllllllllllllllllll/tracks", songs),
+    ])
+    .await;
+    let mut add = Edit::Add {
+        playlist: uri("playlist", 'p'),
+        media: vec![uri("track", 'c'), album.clone()].try_into().unwrap(),
+    };
+    assert_eq!(spotify.edit(&add).await.unwrap(), uri("playlist", 'p'));
+    let uris = json!({"uris": [uri("track", 'c'), uri("track", 'a'), uri("track", 'b')]});
+    let expected = format!("POST /v1/playlists/{}/items {uris}", id('p'));
+    assert_eq!(log(&fake).last(), Some(&expected));
+
+    if let Edit::Add { playlist, .. } = &mut add {
+        *playlist = album;
+    }
+    assert!(spotify.edit(&add).await.is_err());
+}
+
+#[tokio::test]
+async fn nothing_is_made_from_what_spotify_hides() {
+    let (spotify, fake) = start(&[]).await;
+    let copy = Edit::Create {
+        name: "Copy".parse().unwrap(),
+        media: MediaList::one(uri("playlist", 'p')),
+    };
+    let error = spotify.edit(&copy).await.unwrap_err();
+    assert!(matches!(error, SpotifyError::Hidden));
+    assert!(log(&fake).iter().all(|line| line.starts_with("GET")));
+}
+
+#[tokio::test]
+async fn half_a_playlist_is_not_called_nothing() {
+    let playlist = uri("playlist", 'p');
+    let (spotify, fake) = start(&[("/me/playlists", json!({"uri": playlist}))]).await;
+    let create = Edit::Create {
+        name: "Long".parse().unwrap(),
+        media: vec![uri("track", 'a'); 101].try_into().unwrap(),
+    };
+    fake.lock().unwrap().refuse_after = Some(1);
+    let error = spotify.edit(&create).await.unwrap_err();
+    assert!(matches!(error, SpotifyError::Incomplete(_)));
+
+    let songs = json!({"items": vec![track('a'); 50], "next": "more"});
+    let album = json!({"uri": uri("album", 'l'), "name": "Endless", "artists": []});
+    let (spotify, fake) = start(&[
+        ("/albums/llllllllllllllllllllll", album),
+        ("/albums/llllllllllllllllllllll/tracks", songs),
+    ])
+    .await;
+    let add = Edit::Add {
+        playlist,
+        media: vec![uri("album", 'l'); 100].try_into().unwrap(),
+    };
+    let error = spotify.edit(&add).await.unwrap_err();
+    assert!(matches!(error, SpotifyError::TooMany(2000)));
+    assert!(log(&fake).iter().all(|line| line.starts_with("GET")));
+}
+
+#[tokio::test]
+async fn a_playlist_gets_another_name() {
+    let (spotify, fake) = start(&[]).await;
+    let rename = Edit::Rename {
+        playlist: uri("playlist", 'p'),
+        name: "Rain".parse().unwrap(),
+    };
+    spotify.edit(&rename).await.unwrap();
+    let expected = format!("PUT /v1/playlists/{} {{\"name\":\"Rain\"}}", id('p'));
+    assert_eq!(log(&fake), [expected]);
+}
+
+#[tokio::test]
+async fn the_library_tells_which_playlists_may_be_changed() {
+    let playlist = |owner: &str, collaborative: bool| {
+        json!({"uri": uri("playlist", 'p'), "name": "P", "owner": {"id": owner},
+            "collaborative": collaborative})
+    };
+    let mine = json!({"items": [playlist("sam", false), playlist("robin", false),
+        playlist("robin", true), {"uri": uri("playlist", 'q'), "name": "Q"}]});
+    for (me, expected) in [
+        (Some("sam"), [true, false, true, false]),
+        (None, [false, false, true, false]),
+    ] {
+        let mut answers = vec![("/me/playlists", mine.clone())];
+        answers.extend(me.map(|me| ("/me", json!({"id": me}))));
+        let (spotify, _) = start(&answers).await;
+        let page = spotify.playlists(0).await.unwrap();
+        let can_change: Vec<_> = page.items.iter().map(|entry| entry.can_change).collect();
+        assert_eq!(can_change, expected);
+    }
 }
 
 #[tokio::test]

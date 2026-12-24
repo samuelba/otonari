@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{MediaUri, OutputId, ProfileId, Query, Rearrangement, Volume};
+use crate::{Edit, MediaUri, OutputId, PlaylistChange, ProfileId, Query, Volume};
 
 /// To read before an AI agent is let in.
 pub const AGENT_RISK: &str = "Spotify's rules say not to create “an agent or assistant”, and not \
@@ -51,16 +51,30 @@ pub struct Save {
     pub saved: bool,
 }
 
-/// Changes the order of a playlist with the account of `profile`. The answer is a
+/// Changes the tracks of a playlist with the account of `profile`. The answer is a
 /// [`PlaylistVersion`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Rearrange {
+pub struct ChangePlaylist {
     pub profile: ProfileId,
-    pub change: Rearrangement,
+    pub change: PlaylistChange,
 }
 
-/// What the next [`Rearrangement`] has to name.
+/// Makes, renames or fills a playlist of `profile`. The answer is an [`Edited`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditPlaylists {
+    pub profile: ProfileId,
+    pub edit: Edit,
+}
+
+/// The playlist that was made or changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edited {
+    pub playlist: MediaUri,
+}
+
+/// What the next [`PlaylistChange`] has to name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaylistVersion {
     pub version: String,

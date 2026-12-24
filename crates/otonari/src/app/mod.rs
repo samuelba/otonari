@@ -113,7 +113,7 @@ pub enum Message {
     /// The same in a playlist.
     Rearrange(Shelf, usize, usize),
     /// With the new version of the playlist.
-    Rearranged(ProfileId, Shelf, Result<String, String>),
+    PlaylistChanged(ProfileId, Shelf, Result<String, String>),
     /// Moves a list on while something is dragged at its edge.
     Scroll(&'static str, f32),
     /// The text says what happened when it is not obvious.

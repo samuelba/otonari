@@ -83,6 +83,8 @@ pub struct App {
     followed: RwSignal<Followed>,
     heart: RwSignal<Option<(ProfileId, MediaUri, bool)>>,
     queue_changes: RwSignal<u32>,
+    /// Counts changes of libraries, so that the lists on the screen are opened again.
+    library_changes: RwSignal<u32>,
     /// Counts questions, so that a late answer does not replace a newer one.
     queue_asked: StoredValue<u32>,
     toasts: StoredValue<u32>,
@@ -155,6 +157,7 @@ impl App {
             followed,
             heart: RwSignal::new(None),
             queue_changes: RwSignal::new(0),
+            library_changes: RwSignal::new(0),
             queue_asked: StoredValue::new(0),
             toasts: StoredValue::new(0),
             listening: StoredValue::new(0),

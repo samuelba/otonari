@@ -157,14 +157,14 @@ fn a_playlist_that_could_not_be_changed_is_loaded_again() {
     let _ = app.update(Message::Rearrange(shelf.clone(), 4, 0));
     assert_eq!(first(&app), SONG);
     let alex = app.viewer().unwrap().clone();
-    let done = |version| Message::Rearranged(alex.clone(), shelf.clone(), version);
+    let done = |version| Message::PlaylistChanged(alex.clone(), shelf.clone(), version);
     let _ = app.update(done(Ok("v2".into())));
-    assert!(app.shelf(&shelf).unwrap().can_rearrange());
+    assert!(app.shelf(&shelf).unwrap().can_change());
     let _ = app.update(Message::Rearrange(shelf.clone(), 0, 2));
     let _ = app.update(done(Err("Spotify refused".into())));
     assert!(app.toast.is_some());
     let list = app.shelf(&shelf).unwrap();
-    assert!(list.loading && !list.can_rearrange());
+    assert!(list.loading && !list.can_change());
 }
 
 #[test]

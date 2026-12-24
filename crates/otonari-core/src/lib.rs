@@ -13,7 +13,10 @@ pub mod profile;
 pub mod state;
 pub mod volume;
 
-pub use catalog::{Answer, Entry, Order, Page, Query, Queue, Rearrangement, SearchResults};
+pub use catalog::{
+    Answer, Edit, Entry, InvalidPlaylistName, Order, Page, PlaylistChange, PlaylistName, Query,
+    Queue, SearchResults, Step,
+};
 pub use command::{Action, Command, InvalidCommand, MediaList, PlayMode, Within};
 pub use local::{LocalPlayer, LocalStage};
 pub use media::{MediaKind, MediaUri};

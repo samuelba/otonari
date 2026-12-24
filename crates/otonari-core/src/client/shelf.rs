@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, VecDeque};
 use super::PLAYS_AT_MOST;
 use crate::catalog::{place_after, rearrange};
 use crate::{
-    Answer, Entry, Item, MediaKind, MediaUri, Order, Page, ProfileId, Query, Rearrangement, Within,
+    Answer, Edit, Entry, Item, MediaKind, MediaUri, Order, Page, PlaylistChange, ProfileId, Query,
+    Step, Within,
 };
 
 /// Older lists are loaded again when they are opened, but shown until then.
@@ -67,13 +68,15 @@ pub struct List {
     pub error: Option<String>,
     /// `None` while it is loaded from the start.
     loaded: Option<u64>,
+    /// Something changed since it was asked for, so the answer has to be asked for again.
+    is_stale: bool,
     /// Counts how often the tracks were replaced.
     edition: u32,
     order: Option<Order>,
-    /// Spotify has not confirmed the last change of the order yet.
-    rearranging: bool,
+    /// Spotify has not confirmed the last change yet.
+    changing: bool,
     /// Changes that are shown, but were not sent yet: each has to name the version before it.
-    waiting: VecDeque<(u32, u32)>,
+    waiting: VecDeque<Step>,
 }
 
 impl List {
@@ -82,17 +85,22 @@ impl List {
         self.edition
     }
 
-    /// Whether its tracks can be put in another order.
-    pub fn can_rearrange(&self) -> bool {
+    /// Where the next part starts, if it can be asked for now: until Spotify has confirmed a change,
+    /// it may still count from the old order.
+    pub fn following(&self) -> Option<u32> {
+        self.next.filter(|_| !self.changing)
+    }
+
+    /// Whether its tracks can be moved and taken out.
+    pub fn can_change(&self) -> bool {
         self.order
             .as_ref()
             .is_some_and(|order| order.version.is_some() && order.places.len() == self.tracks.len())
     }
 
-    /// Puts the track in row `from` in front of the one in row `before`. Returns where they are in
-    /// the whole playlist.
-    fn rearrange(&mut self, from: usize, before: usize) -> Option<(u32, u32)> {
-        if !self.can_rearrange() {
+    /// Puts the track in row `from` in front of the one in row `before`.
+    fn rearrange(&mut self, from: usize, before: usize) -> Option<Step> {
+        if !self.can_change() {
             return None;
         }
         let order = self.order.as_mut()?;
@@ -106,17 +114,67 @@ impl List {
             *place = place_after(*place, position, next);
         }
         order.places.sort_unstable();
-        Some((position, next))
+        Some(Step::Move {
+            position,
+            before: next,
+        })
     }
 
-    fn next_change(&mut self, playlist: &MediaUri) -> Option<Rearrangement> {
+    /// Takes `track` out of every row it is in.
+    fn remove(&mut self, track: &MediaUri) -> Option<Step> {
+        if !self.can_change() {
+            return None;
+        }
+        let order = self.order.as_mut()?;
+        let mut gone = 0;
+        let places = std::mem::take(&mut order.places);
+        for (place, item) in places.into_iter().zip(std::mem::take(&mut self.tracks)) {
+            if item.uri.as_ref() == Some(track) {
+                gone += 1;
+            } else {
+                order.places.push(place - gone);
+                self.tracks.push(item);
+            }
+        }
+        (gone > 0).then(|| {
+            self.shorten(gone);
+            Step::Remove {
+                track: track.clone(),
+            }
+        })
+    }
+
+    /// Forgets what is no longer in the library.
+    fn forget(&mut self, media: &MediaUri) {
+        let before = self.tracks.len() + self.entries.len();
+        self.tracks.retain(|item| item.uri.as_ref() != Some(media));
+        self.entries.retain(|entry| entry.uri != *media);
+        let gone = before - self.tracks.len() - self.entries.len();
+        if let Some(gone) = u32::try_from(gone).ok().filter(|gone| *gone > 0) {
+            self.shorten(gone);
+        }
+        self.is_stale |= self.is_loading_all();
+    }
+
+    const fn is_loading_all(&self) -> bool {
+        self.loading && self.loaded.is_none()
+    }
+
+    /// After `gone` rows went away.
+    fn shorten(&mut self, gone: u32) {
+        self.edition = self.edition.wrapping_add(1);
+        self.next = self.next.map(|next| next.saturating_sub(gone));
+        // The next part now starts somewhere else.
+        self.loading = self.is_loading_all();
+    }
+
+    fn next_change(&mut self, playlist: &MediaUri) -> Option<PlaylistChange> {
         let version = self.order.as_ref()?.version.clone()?;
-        let (position, before) = self.waiting.pop_front()?;
-        self.rearranging = true;
-        Some(Rearrangement {
+        let step = self.waiting.pop_front()?;
+        self.changing = true;
+        Some(PlaylistChange {
             playlist: playlist.clone(),
-            position,
-            before,
+            step,
             version,
         })
     }
@@ -153,12 +211,13 @@ impl Shelves {
     pub fn open(&mut self, profile: &ProfileId, shelf: &Shelf, now_ms: u64) -> bool {
         let list = self.entry(profile, shelf);
         let is_fresh = list.loaded.is_some_and(|loaded| now_ms < loaded + FRESH_MS);
-        if list.loading || list.rearranging || is_fresh {
+        if list.loading || list.changing || is_fresh {
             return false;
         }
         list.loading = true;
         list.asked = 0;
         list.loaded = None;
+        list.is_stale = false;
         list.error = None;
         true
     }
@@ -166,13 +225,14 @@ impl Shelves {
     /// The offset of the next part, if there is one and nobody loads it yet.
     pub fn more(&mut self, profile: &ProfileId, shelf: &Shelf) -> Option<u32> {
         let list = self.entry(profile, shelf);
-        let next = list.next.filter(|_| !list.loading)?;
+        let next = list.following().filter(|_| !list.loading)?;
         list.loading = true;
         list.asked = next;
         list.error = None;
         Some(next)
     }
 
+    /// Returns whether the shelf has to be opened again, because it changed since it was asked for.
     pub fn loaded(
         &mut self,
         profile: &ProfileId,
@@ -180,11 +240,11 @@ impl Shelves {
         offset: u32,
         answer: Result<Answer, String>,
         now_ms: u64,
-    ) {
+    ) -> bool {
         let list = self.0.get_mut(&(profile.clone(), shelf.clone()));
         // Otherwise it was forgotten or changed on the way.
         let Some(list) = list.filter(|list| list.loading && list.asked == offset) else {
-            return;
+            return false;
         };
         list.loading = false;
         match answer {
@@ -203,67 +263,128 @@ impl Shelves {
             Ok(_) => {}
             Err(error) => {
                 list.error = Some(error);
-                return;
+                return false;
             }
         }
-        if offset == 0 {
+        if offset == 0 && !list.is_stale {
             list.loaded = Some(now_ms);
         }
+        std::mem::take(&mut list.is_stale)
     }
 
     /// Puts the track in row `from` of a playlist in front of the one in row `before`. Shows it at
     /// once, and returns what to ask Spotify for, unless another change has to be confirmed first.
-    /// The answer goes to [`rearranged`](Self::rearranged).
+    /// The answer goes to [`changed`](Self::changed).
     pub fn rearrange(
         &mut self,
         profile: &ProfileId,
         shelf: &Shelf,
         from: usize,
         before: usize,
-    ) -> Option<Rearrangement> {
+    ) -> Option<PlaylistChange> {
+        self.change(profile, shelf, |list| list.rearrange(from, before))
+    }
+
+    /// Takes `track` out of a playlist, wherever it is in there. Otherwise like
+    /// [`rearrange`](Self::rearrange).
+    pub fn remove(
+        &mut self,
+        profile: &ProfileId,
+        shelf: &Shelf,
+        track: &MediaUri,
+    ) -> Option<PlaylistChange> {
+        self.change(profile, shelf, |list| list.remove(track))
+    }
+
+    fn change(
+        &mut self,
+        profile: &ProfileId,
+        shelf: &Shelf,
+        change: impl FnOnce(&mut List) -> Option<Step>,
+    ) -> Option<PlaylistChange> {
         let Shelf::Tracks(playlist) = shelf else {
             return None;
         };
         let list = self.0.get_mut(&(profile.clone(), shelf.clone()))?;
-        let change = list.rearrange(from, before)?;
-        list.waiting.push_back(change);
+        let step = change(list)?;
+        list.waiting.push_back(step);
         if list.loaded.is_none() {
-            // It is being loaded again, and would come back in the old order.
+            // It is being loaded again, and would come back as it was.
             list.loading = false;
         }
-        if list.rearranging {
+        if list.changing {
             return None;
         }
         list.next_change(playlist)
     }
 
-    /// Notes the version Spotify gave the new order, and returns what to ask for next. After an
-    /// error the list has to be opened again: what it shows is wrong.
-    pub fn rearranged(
+    /// Notes the version Spotify gave the changed playlist, and returns what to ask for next. After
+    /// an error the list has to be opened again: what it shows is wrong.
+    pub fn changed(
         &mut self,
         profile: &ProfileId,
         shelf: &Shelf,
         version: Option<String>,
-    ) -> Option<Rearrangement> {
+    ) -> Option<PlaylistChange> {
         let Shelf::Tracks(playlist) = shelf else {
             return None;
         };
         let list = self.0.get_mut(&(profile.clone(), shelf.clone()));
-        let list = list.filter(|list| list.rearranging)?;
-        list.rearranging = false;
+        let list = list.filter(|list| list.changing)?;
+        list.changing = false;
         if version.is_none() {
             list.waiting.clear();
             list.loaded = None;
-            // The next part would be added to the wrong order.
+            // The next part would be added to the wrong tracks.
             list.loading = false;
         }
         list.order.as_mut()?.version = version;
         list.next_change(playlist)
     }
 
-    /// After something was added to or removed from the library.
-    pub fn outdated(&mut self, profile: &ProfileId, shelf: &Shelf) {
-        self.entry(profile, shelf).loaded = None;
+    /// After `media` was added to the library or removed from it. What is shown has to be opened
+    /// again.
+    pub fn saved(&mut self, profile: &ProfileId, media: &MediaUri, saved: bool) {
+        let shelf = match media.kind() {
+            MediaKind::Track => Shelf::Liked,
+            MediaKind::Album => Shelf::Albums,
+            MediaKind::Playlist => Shelf::Playlists,
+            _ => return,
+        };
+        if saved {
+            self.outdated(profile, &shelf);
+        } else {
+            self.entry(profile, &shelf).forget(media);
+        }
+    }
+
+    /// After playlists were changed. What is shown has to be opened again.
+    pub fn edited(&mut self, profile: &ProfileId, edit: &Edit) {
+        match edit {
+            Edit::Create { .. } => self.outdated(profile, &Shelf::Playlists),
+            Edit::Rename { playlist, name } => {
+                let list = self.entry(profile, &Shelf::Playlists);
+                for entry in &mut list.entries {
+                    if entry.uri == *playlist {
+                        name.as_str().clone_into(&mut entry.title);
+                    }
+                }
+            }
+            Edit::Add { playlist, .. } => {
+                self.outdated(profile, &Shelf::Tracks(playlist.clone()));
+            }
+        }
+    }
+
+    fn outdated(&mut self, profile: &ProfileId, shelf: &Shelf) {
+        let list = self.entry(profile, shelf);
+        if list.is_loading_all() {
+            list.is_stale = true;
+        } else {
+            list.loaded = None;
+            // A later part does not fit to what will be loaded.
+            list.loading = false;
+        }
     }
 
     /// After `profile` logged in or out: another account has another library.
@@ -320,7 +441,7 @@ mod tests {
         shelves.loaded(&sam, &shelf, 2, Ok(page(1, None)), 0);
         let list = shelves.get(Some(&sam), &shelf).unwrap();
         assert_eq!((list.tracks.len(), list.next), (3, None));
-        shelves.outdated(&sam, &shelf);
+        shelves.saved(&sam, &song(1), true);
         assert!(shelves.open(&sam, &shelf, 0));
         shelves.loaded(&sam, &shelf, 0, Err("no".into()), 0);
         let list = shelves.get(Some(&sam), &shelf).unwrap();
@@ -419,6 +540,114 @@ mod tests {
         list.tracks.iter().map(|item| &*item.title).collect()
     }
 
+    const fn step_to((position, before): (u32, u32)) -> Step {
+        Step::Move { position, before }
+    }
+
+    fn song(number: u32) -> MediaUri {
+        format!("spotify:track:{number:022}").parse().unwrap()
+    }
+
+    #[test]
+    fn a_song_leaves_a_playlist_from_all_its_places() {
+        let (sam, shelf, mut shelves) = mix();
+        assert!(shelves.open(&sam, &shelf, FRESH_MS));
+        let Answer::Tracks(mut page) = part("abab", &[0, 2, 3, 4], Some("v1"), Some(100)) else {
+            unreachable!()
+        };
+        for (item, number) in page.items.iter_mut().zip([1, 2, 1, 2]) {
+            item.uri = Some(song(number));
+        }
+        shelves.loaded(&sam, &shelf, 0, Ok(Answer::Tracks(page)), FRESH_MS);
+        assert_eq!(shelves.more(&sam, &shelf), Some(100));
+        let change = shelves.remove(&sam, &shelf, &song(1)).unwrap();
+        assert_eq!(change.step, Step::Remove { track: song(1) });
+        assert_eq!(titles(&shelves, &sam, &shelf), "bb");
+        let late = part("x", &[100], None, None);
+        shelves.loaded(&sam, &shelf, 100, Ok(late), FRESH_MS);
+        assert_eq!(titles(&shelves, &sam, &shelf), "bb");
+        assert_eq!(shelves.more(&sam, &shelf), None, "not in between");
+        assert_eq!(shelves.rearrange(&sam, &shelf, 1, 0), None, "it waits");
+        let next = shelves.changed(&sam, &shelf, Some("v2".into())).unwrap();
+        assert_eq!((next.step, &*next.version), (step_to((2, 1)), "v2"));
+        shelves.changed(&sam, &shelf, Some("v3".into()));
+        assert_eq!(shelves.more(&sam, &shelf), Some(98));
+        assert_eq!(shelves.remove(&sam, &shelf, &song(1)), None);
+    }
+
+    #[test]
+    fn what_was_changed_is_loaded_again() {
+        let (sam, shelf, mut shelves) = mix();
+        let Shelf::Tracks(playlist) = shelf.clone() else {
+            unreachable!()
+        };
+        let add = Edit::Add {
+            playlist: playlist.clone(),
+            media: vec![song(1)].try_into().unwrap(),
+        };
+        shelves.edited(&sam, &add);
+        assert!(shelves.open(&sam, &shelf, 0));
+        shelves.edited(&sam, &add);
+        assert!(!shelves.open(&sam, &shelf, 0), "already on its way");
+        let old = part("abc", &[0, 1, 2], Some("v1"), None);
+        assert!(shelves.loaded(&sam, &shelf, 0, Ok(old), 0));
+        assert_eq!(titles(&shelves, &sam, &shelf), "abc", "better than nothing");
+        assert!(shelves.open(&sam, &shelf, 0));
+        let new = part("abcd", &[0, 1, 2, 3], Some("v2"), None);
+        assert!(!shelves.loaded(&sam, &shelf, 0, Ok(new), 0));
+        assert!(!shelves.open(&sam, &shelf, 0));
+        assert!(shelves.open(&sam, &Shelf::Playlists, 0));
+        shelves.saved(&sam, &playlist, false);
+        let playlists = Answer::Entries(Page {
+            items: Vec::new(),
+            next: None,
+            order: None,
+        });
+        assert!(shelves.loaded(&sam, &Shelf::Playlists, 0, Ok(playlists), 0));
+    }
+
+    #[test]
+    fn what_leaves_the_library_leaves_its_list() {
+        let sam: ProfileId = "sam".parse().unwrap();
+        let mut shelves = Shelves::default();
+        let Answer::Tracks(mut liked) = page(3, Some(50)) else {
+            unreachable!()
+        };
+        liked.items[1].uri = Some(song(1));
+        assert!(shelves.open(&sam, &Shelf::Liked, 0));
+        shelves.loaded(&sam, &Shelf::Liked, 0, Ok(Answer::Tracks(liked)), 0);
+        shelves.saved(&sam, &song(1), false);
+        shelves.saved(&sam, &song(2), false);
+        let list = shelves.get(Some(&sam), &Shelf::Liked).unwrap();
+        assert_eq!((list.tracks.len(), list.next), (2, Some(49)));
+        assert!(!shelves.open(&sam, &Shelf::Liked, 0), "still fresh");
+    }
+
+    #[test]
+    fn a_renamed_playlist_keeps_its_place() {
+        let sam: ProfileId = "sam".parse().unwrap();
+        let mut shelves = Shelves::default();
+        let playlist: MediaUri = "spotify:playlist:4uLU6hMCjMI75M1A2tKUQC".parse().unwrap();
+        let entry = Entry {
+            uri: playlist.clone(),
+            title: "Rain".into(),
+            subtitle: String::new(),
+            art_url: None,
+            can_change: true,
+        };
+        let page = Page {
+            items: vec![entry],
+            next: None,
+            order: None,
+        };
+        assert!(shelves.open(&sam, &Shelf::Playlists, 0));
+        shelves.loaded(&sam, &Shelf::Playlists, 0, Ok(Answer::Entries(page)), 0);
+        let name = "Snow".parse().unwrap();
+        shelves.edited(&sam, &Edit::Rename { playlist, name });
+        let list = shelves.get(Some(&sam), &Shelf::Playlists).unwrap();
+        assert_eq!(list.entries[0].title, "Snow");
+    }
+
     #[test]
     fn a_playlist_is_rearranged_around_what_is_not_shown() {
         let (sam, shelf, mut shelves) = mix();
@@ -430,11 +659,11 @@ mod tests {
         ];
         for (step, (from, before, shown, asked)) in steps.into_iter().enumerate() {
             let change = shelves.rearrange(&sam, &shelf, from, before).unwrap();
-            assert_eq!((change.position, change.before), asked, "{shown}");
+            assert_eq!(change.step, step_to(asked), "{shown}");
             assert_eq!(change.version, format!("v{}", step + 1));
             assert_eq!(titles(&shelves, &sam, &shelf), shown);
             let version = Some(format!("v{}", step + 2));
-            shelves.rearranged(&sam, &shelf, version);
+            shelves.changed(&sam, &shelf, version);
         }
     }
 
@@ -445,11 +674,11 @@ mod tests {
         // Dropped while the next part is on its way.
         shelves.rearrange(&sam, &shelf, 0, 1);
         shelves.rearrange(&sam, &shelf, 0, 2).unwrap();
-        shelves.rearranged(&sam, &shelf, Some("v2".into()));
+        shelves.changed(&sam, &shelf, Some("v2".into()));
         shelves.loaded(&sam, &shelf, 5, Ok(part("de", &[5, 7], None, None)), 0);
         assert_eq!(titles(&shelves, &sam, &shelf), "bacde");
         let change = shelves.rearrange(&sam, &shelf, 0, 5).unwrap();
-        assert_eq!((change.before, &*change.version), (8, "v2"));
+        assert_eq!((change.step, &*change.version), (step_to((1, 8)), "v2"));
     }
 
     #[test]
@@ -459,9 +688,9 @@ mod tests {
         assert_eq!(shelves.rearrange(&sam, &shelf, 0, 3), None, "it waits");
         assert_eq!(titles(&shelves, &sam, &shelf), "abc", "but is shown");
         assert!(!shelves.open(&sam, &shelf, 10 * FRESH_MS), "not in between");
-        let next = shelves.rearranged(&sam, &shelf, Some("v2".into())).unwrap();
-        assert_eq!((next.position, next.before, &*next.version), (0, 4, "v2"));
-        assert_eq!(shelves.rearranged(&sam, &shelf, Some("v3".into())), None);
+        let next = shelves.changed(&sam, &shelf, Some("v2".into())).unwrap();
+        assert_eq!((next.step, &*next.version), (step_to((0, 4)), "v2"));
+        assert_eq!(shelves.changed(&sam, &shelf, Some("v3".into())), None);
         let next = shelves.rearrange(&sam, &shelf, 1, 0).unwrap();
         assert_eq!(next.version, "v3");
     }
@@ -472,15 +701,15 @@ mod tests {
         assert_eq!(shelves.more(&sam, &shelf), Some(5));
         shelves.rearrange(&sam, &shelf, 2, 0).unwrap();
         shelves.rearrange(&sam, &shelf, 2, 0);
-        assert_eq!(shelves.rearranged(&sam, &shelf, None), None);
-        assert!(!shelves.get(Some(&sam), &shelf).unwrap().can_rearrange());
+        assert_eq!(shelves.changed(&sam, &shelf, None), None);
+        assert!(!shelves.get(Some(&sam), &shelf).unwrap().can_change());
         assert!(shelves.open(&sam, &shelf, 0));
         let late = part("de", &[5, 7], None, None);
         shelves.loaded(&sam, &shelf, 5, Ok(late), 0);
         let again = part("abc", &[0, 1, 2], Some("v1"), None);
         shelves.loaded(&sam, &shelf, 0, Ok(again), 0);
         assert_eq!(titles(&shelves, &sam, &shelf), "abc");
-        assert!(shelves.get(Some(&sam), &shelf).unwrap().can_rearrange());
+        assert!(shelves.get(Some(&sam), &shelf).unwrap().can_change());
     }
 
     #[test]
@@ -491,6 +720,7 @@ mod tests {
         let old = part("abc", &[0, 2, 4], Some("v1"), Some(5));
         shelves.loaded(&sam, &shelf, 0, Ok(old.clone()), FRESH_MS);
         assert_eq!(titles(&shelves, &sam, &shelf), "cab");
+        shelves.changed(&sam, &shelf, Some("v2".into()));
         assert_eq!(shelves.more(&sam, &shelf), Some(5));
         shelves.loaded(&sam, &shelf, 0, Ok(old), FRESH_MS);
         assert_eq!(titles(&shelves, &sam, &shelf), "cab");
@@ -502,7 +732,7 @@ mod tests {
         let edition = |shelves: &Shelves| shelves.get(Some(&sam), &shelf).unwrap().edition();
         let first = edition(&shelves);
         shelves.rearrange(&sam, &shelf, 2, 0).unwrap();
-        shelves.rearranged(&sam, &shelf, Some("v2".into()));
+        shelves.changed(&sam, &shelf, Some("v2".into()));
         assert_eq!(shelves.more(&sam, &shelf), Some(5));
         shelves.loaded(&sam, &shelf, 5, Ok(part("d", &[5], None, None)), 0);
         assert_eq!(edition(&shelves), first);

@@ -306,7 +306,7 @@ async fn a_song_moves_within_a_rooms_queue() {
 }
 
 #[tokio::test]
-async fn a_playlist_is_rearranged_by_whoever_owns_it() {
+async fn a_playlist_is_changed_by_whoever_owns_it() {
     let home = Home::set_up().await;
     let of: otonari_core::MediaUri = uri("playlist", 'p').parse().unwrap();
     for (who, expected) in [("sam", Some("v1")), ("kids", None)] {
@@ -321,14 +321,26 @@ async fn a_playlist_is_rearranged_by_whoever_owns_it() {
         assert_eq!(page.order.unwrap().version.as_deref(), expected);
     }
     home.log();
-    let change = Rearrangement {
-        playlist: of,
-        position: 1,
-        before: 0,
+    let change = PlaylistChange {
+        playlist: of.clone(),
+        step: Step::Move {
+            position: 1,
+            before: 0,
+        },
         version: "v1".into(),
     };
-    let version = home.engine.rearrange(&profile("sam"), &change).await;
+    let version = home.engine.change_playlist(&profile("sam"), &change).await;
     assert_eq!(version.unwrap(), "v2");
+    assert_eq!(
+        home.log(),
+        ["sam: /playlists/pppppppppppppppppppppp/items?"]
+    );
+    let add = Edit::Add {
+        playlist: of.clone(),
+        media: vec![uri("track", 'a').parse().unwrap()].try_into().unwrap(),
+    };
+    let changed = home.engine.edit(&profile("sam"), &add).await;
+    assert_eq!(changed.unwrap(), of);
     assert_eq!(
         home.log(),
         ["sam: /playlists/pppppppppppppppppppppp/items?"]

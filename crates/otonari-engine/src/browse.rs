@@ -1,6 +1,6 @@
 //! Answers questions about Spotify and the libraries of the household.
 
-use otonari_core::{Answer, MediaUri, Page, ProfileId, Query, Rearrangement};
+use otonari_core::{Answer, Edit, MediaUri, Page, PlaylistChange, ProfileId, Query};
 use otonari_spotify::{Period, Spotify, SpotifyError};
 
 use crate::EngineError;
@@ -26,14 +26,21 @@ impl Engine {
         done.map_err(|error| self.shared.failed(profile, &spotify, error))
     }
 
-    /// Changes the order of a playlist with the account of `profile`. Returns its new version.
-    pub async fn rearrange(
+    /// Changes the tracks of a playlist with the account of `profile`. Returns its new version.
+    pub async fn change_playlist(
         &self,
         profile: &ProfileId,
-        change: &Rearrangement,
+        change: &PlaylistChange,
     ) -> Result<String, EngineError> {
         let spotify = self.spotify(profile)?;
-        let done = spotify.rearrange(change).await;
+        let done = spotify.change_playlist(change).await;
+        done.map_err(|error| self.shared.failed(profile, &spotify, error))
+    }
+
+    /// Makes, renames or fills a playlist with the account of `profile`. Returns which one.
+    pub async fn edit(&self, profile: &ProfileId, edit: &Edit) -> Result<MediaUri, EngineError> {
+        let spotify = self.spotify(profile)?;
+        let done = spotify.edit(edit).await;
         done.map_err(|error| self.shared.failed(profile, &spotify, error))
     }
 }

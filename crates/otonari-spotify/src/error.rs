@@ -23,6 +23,14 @@ pub enum SpotifyError {
     /// The client ID has used up its allowance. Asking again makes it worse.
     #[error("the Spotify allowance is used up, try again in {} s", .0.as_secs())]
     QuotaExceeded(Duration),
+    /// Its own playlists, and those that are private to somebody else.
+    #[error("Spotify does not show apps what is in this playlist. It may still play")]
+    Hidden,
+    #[error("choose at most {0} songs at once")]
+    TooMany(usize),
+    /// Trying again would add the first ones twice.
+    #[error("not all songs were added to the playlist: {0}")]
+    Incomplete(Box<Self>),
     #[error("not possible with {}s", .0.as_str())]
     Unsupported(MediaKind),
     /// Its servers fail for now. It may still have done what it was asked to.

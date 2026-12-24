@@ -9,8 +9,8 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER, SET_COOKIE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use otonari_core::api::{
-    AgentKey, Ask, BeginLogin, Change, Login, LoginPage, PlaylistVersion, Problem, Rearrange, Save,
-    Session, Setup, SonosAccount, sentence,
+    AgentKey, Ask, BeginLogin, Change, ChangePlaylist, EditPlaylists, Edited, Login, LoginPage,
+    PlaylistVersion, Problem, Save, Session, Setup, SonosAccount, sentence,
 };
 use otonari_core::{Answer, Command, OutputId, Queue};
 use otonari_engine::EngineError;
@@ -140,12 +140,20 @@ pub async fn save(State(server): State<Arc<Server>>, Json(save): Json<Save>) -> 
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn rearrange(
+pub async fn change_playlist(
     State(server): State<Arc<Server>>,
-    Json(Rearrange { profile, change }): Json<Rearrange>,
+    Json(ChangePlaylist { profile, change }): Json<ChangePlaylist>,
 ) -> Result<Json<PlaylistVersion>> {
-    let version = server.engine.rearrange(&profile, &change).await?;
+    let version = server.engine.change_playlist(&profile, &change).await?;
     Ok(Json(PlaylistVersion { version }))
+}
+
+pub async fn edit_playlists(
+    State(server): State<Arc<Server>>,
+    Json(EditPlaylists { profile, edit }): Json<EditPlaylists>,
+) -> Result<Json<Edited>> {
+    let playlist = server.engine.edit(&profile, &edit).await?;
+    Ok(Json(Edited { playlist }))
 }
 
 #[derive(Debug, Deserialize)]

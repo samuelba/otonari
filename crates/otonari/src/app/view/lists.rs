@@ -38,7 +38,7 @@ impl App {
                 current: self.is_playing(item.uri.as_ref()),
             })
         });
-        let rows: View<'a> = if list.can_rearrange() {
+        let rows: View<'a> = if list.can_change() {
             let shelf = shelf.clone();
             let put = move |from, before| Message::Rearrange(shelf.clone(), from, before);
             let scroll = |by| Message::Scroll(CONTENT, by);
@@ -166,7 +166,7 @@ impl App {
             };
             return self.trouble(error, Some(again));
         }
-        match list.next {
+        match list.following() {
             Some(next) => {
                 let shelf = shelf.clone();
                 let end = container(widget::note("Loading…", look)).padding(gap::L);
