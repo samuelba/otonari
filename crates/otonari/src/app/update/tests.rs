@@ -1,8 +1,10 @@
+use iced::Point;
+use otonari_core::client::Subject;
 use otonari_core::{Output, SearchResults, Volume};
 use otonari_design::Scheme;
 
 use super::super::prefs::Prefs;
-use super::super::preview::{demo, uri};
+use super::super::preview::{demo, playlists, uri};
 use super::super::settings::Setting;
 use super::*;
 use crate::link::Link;
@@ -252,11 +254,11 @@ fn a_queue_that_does_not_load_says_so() {
     let mut app = app();
     let id = room("RINCON_1");
     let failed = Err("No answer".to_owned());
-    let _ = app.update(Message::QueueLoaded(id.clone(), failed.clone()));
+    let _ = app.update(Message::QueueLoaded(0, id.clone(), failed.clone()));
     assert!(app.queue().is_some(), "the old one is better than nothing");
     assert!(app.toast.take().is_some());
     app.queue = None;
-    let _ = app.update(Message::QueueLoaded(id.clone(), failed.clone()));
+    let _ = app.update(Message::QueueLoaded(0, id.clone(), failed.clone()));
     assert_eq!(app.queue, Some((id, failed)));
 }
 
@@ -412,8 +414,27 @@ fn the_heart_belongs_to_the_track_and_the_viewer() {
     assert!(app.heart.is_some());
     let _ = app.update(Message::Heart(uri("track", 1), true));
     assert!(app.heart.as_ref().is_some_and(|(_, _, saved)| *saved));
-    let _ = app.update(Message::Hearted(Err("Offline".into())));
+    let failed = Err("Offline".into());
+    let kids: ProfileId = "kids".parse().unwrap();
+    let _ = app.update(Message::Hearted(kids, uri("track", 1), failed));
     assert!(app.heart.is_none(), "asked again");
+}
+
+#[test]
+fn escape_closes_the_menu_before_it_leaves_the_page() {
+    let mut app = app();
+    let _ = app.update(Message::Go(Page::Library(Shelf::Liked)));
+    let song = Subject::entry(&playlists().remove(0));
+    let _ = app.update(Message::Offer(Box::new(song), Point::ORIGIN));
+    let none = keyboard::Modifiers::empty();
+    press(&mut app, Key::Character("/".into()), none);
+    assert!(app.menu.is_some(), "other keys are for the menu");
+    let mut escape = || {
+        press(&mut app, Key::Named(Named::Escape), none);
+        (app.menu.is_some(), app.page.clone())
+    };
+    assert_eq!(escape(), (false, Page::Library(Shelf::Liked)));
+    assert_eq!(escape(), (false, Page::Home));
 }
 
 #[test]

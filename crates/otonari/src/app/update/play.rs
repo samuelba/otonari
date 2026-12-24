@@ -8,7 +8,7 @@ use crate::app::{App, Message};
 use crate::link::Link;
 
 impl App {
-    pub(super) fn play(&mut self, media: Vec<MediaUri>, mode: PlayMode) -> Task<Message> {
+    pub(in crate::app) fn play(&mut self, media: Vec<MediaUri>, mode: PlayMode) -> Task<Message> {
         match self.place() {
             Some(place) => self.play_in(place, media, None, mode),
             None => self.ask_for_a_room(),
@@ -55,12 +55,14 @@ impl App {
         let Some(place) = self.place() else {
             return self.ask_for_a_room();
         };
-        let Some((viewer, list)) = self.viewer().zip(self.shelf(&shelf)) else {
+        let Some(viewer) = self.viewer().cloned() else {
             return Task::none();
         };
-        let known = list.tracks.iter().filter_map(|item| item.uri.clone());
-        let (known, next) = (known.collect(), list.next);
-        let gathered = gather(self.link.clone(), viewer.clone(), shelf, known, next);
+        let (known, next) = self.shelves.known(&viewer, &shelf);
+        if known.is_empty() && matches!(shelf, Shelf::Station(_)) {
+            self.say("Looking for songs…");
+        }
+        let gathered = gather(self.link.clone(), viewer, shelf, known, next);
         self.wish += 1;
         let wish = self.wish;
         Task::perform(gathered, move |media| {

@@ -1,13 +1,17 @@
 //! What Spotify knows: lists, searches, the queue and what is saved.
 
+use std::num::NonZeroU32;
+
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use otonari_core::api::{Ask, Save};
-use otonari_core::client::Shelf;
-use otonari_core::{Answer, MediaKind, MediaUri, OutputId, ProfileId, Query, Queue};
+use otonari_core::api::{Ask, ChangePlaylist, PlaylistVersion, Save};
+use otonari_core::client::{Shelf, Shelves};
+use otonari_core::{
+    Action, Answer, Entry, MediaKind, MediaUri, OutputId, PlaylistChange, ProfileId, Query, Queue,
+};
 
 use super::App;
-use crate::api;
+use crate::{api, prefs};
 
 const TYPING: std::time::Duration = std::time::Duration::from_millis(300);
 
@@ -16,9 +20,59 @@ impl App {
         self.noted(api::post("/api/ask", &Ask { profile, query }).await)
     }
 
-    /// Loads `shelf` unless it was just loaded. In an effect, again after each login.
+    /// Keeps the title of `entry` for its page.
+    pub fn remember(self, entry: &Entry) {
+        if let Some(viewer) = self.viewer.get_untracked() {
+            prefs::remember(&viewer, entry);
+        }
+    }
+
+    pub fn recall(self, uri: &MediaUri) -> Option<Entry> {
+        self.source.track();
+        prefs::recall(&self.viewer.get()?, uri)
+    }
+
+    /// Finds out the name of `media` and whose it is, unless this browser remembers it. In an
+    /// effect, again for each person and login.
+    pub fn look_up_name(self, media: MediaUri) {
+        self.source.track();
+        let viewer = self.viewer.get();
+        let is_unknown = |viewer: &ProfileId| prefs::recall(viewer, &media).is_none();
+        let Some(viewer) = viewer.filter(is_unknown) else {
+            return;
+        };
+        spawn_local(async move {
+            let text = String::from(media);
+            let answer = self
+                .ask(viewer.clone(), Query::Search { text, offset: 0 })
+                .await;
+            // The page works without a name.
+            let Ok(Answer::Found(found)) = answer else {
+                return;
+            };
+            let songs = found.tracks.into_iter().filter_map(|song| {
+                Some(Entry {
+                    uri: song.uri?,
+                    title: song.title,
+                    subtitle: song.artist,
+                    art_url: song.art_url,
+                    can_change: false,
+                    is_own: None,
+                })
+            });
+            let entries = [found.albums, found.artists, found.playlists];
+            for entry in entries.into_iter().flatten().chain(songs) {
+                prefs::remember(&viewer, &entry);
+            }
+            self.names_found.update(|count| *count += 1);
+        });
+    }
+
+    /// Loads `shelf` unless it was just loaded. In an effect, again after each login and whenever a
+    /// library changed.
     pub fn open(self, shelf: Shelf) {
         self.source.track();
+        self.library_changes.track();
         let Some(viewer) = self.viewer.get() else {
             return;
         };
@@ -47,8 +101,61 @@ impl App {
         spawn_local(async move {
             let answer = self.ask(viewer.clone(), shelf.query(offset)).await;
             let now = self.now_ms();
-            self.shelves
-                .update(|shelves| shelves.loaded(&viewer, &shelf, offset, answer, now));
+            let is_stale = self
+                .shelves
+                .try_update(|shelves| shelves.loaded(&viewer, &shelf, offset, answer, now));
+            if is_stale == Some(true) {
+                self.open(shelf);
+            }
+        });
+    }
+
+    /// Puts a track of a playlist in front of another one.
+    pub fn rearrange(self, shelf: Shelf, from: usize, before: usize) {
+        self.change(shelf, |shelves, profile, shelf| {
+            shelves.rearrange(profile, shelf, from, before)
+        });
+    }
+
+    pub fn take_out(self, shelf: Shelf, track: &MediaUri) {
+        self.change(shelf, |shelves, profile, shelf| {
+            shelves.remove(profile, shelf, track)
+        });
+    }
+
+    fn change(
+        self,
+        shelf: Shelf,
+        change: impl FnOnce(&mut Shelves, &ProfileId, &Shelf) -> Option<PlaylistChange>,
+    ) {
+        let Some(profile) = self.viewer.get_untracked() else {
+            return;
+        };
+        let change = self
+            .shelves
+            .try_update(|shelves| change(shelves, &profile, &shelf));
+        let mut next = change.flatten();
+        spawn_local(async move {
+            while let Some(change) = next.take() {
+                let ask = ChangePlaylist {
+                    profile: profile.clone(),
+                    change,
+                };
+                let answer = api::post::<PlaylistVersion>("/api/change-playlist", &ask).await;
+                let (version, error) = match self.noted(answer) {
+                    Ok(PlaylistVersion { version }) => (Some(version), None),
+                    Err(error) => (None, Some(error)),
+                };
+                let after = self
+                    .shelves
+                    .try_update(|shelves| shelves.changed(&profile, &shelf, version));
+                next = after.flatten();
+                if let Some(error) = error {
+                    self.say(error);
+                }
+                // It has to be loaded again after an error, and if something was added meanwhile.
+                self.open(shelf.clone());
+            }
         });
     }
 
@@ -119,7 +226,8 @@ impl App {
         let playing = Memo::new(move |_| self.playing());
         Effect::new(move |_| {
             self.queue_changes.track();
-            playing.track();
+            // Only tracking it would leave it without a value to compare the next one with.
+            playing.get();
             self.load_queue(room.get());
         });
     }
@@ -146,6 +254,35 @@ impl App {
                 queue => self.queue.set(Some((output, queue))),
             }
         });
+    }
+
+    /// Puts a row of the queue in front of another one.
+    pub fn move_in_queue(self, from: usize, before: usize) {
+        let place = |row: usize| NonZeroU32::new(u32::try_from(row).ok()?.checked_add(1)?);
+        let Some((position, before)) = place(from).zip(place(before)) else {
+            return;
+        };
+        let moved = self.queue.with_untracked(|shown| {
+            let (room, Ok(queue)) = shown.as_ref()? else {
+                return None;
+            };
+            let after = queue
+                .can_rearrange()
+                .then(|| queue.rearranged(position, before));
+            Some((room.clone(), queue.version, after.flatten()?))
+        });
+        let Some((room, version, after)) = moved else {
+            return;
+        };
+        // An answer that is on its way still has the old order.
+        self.queue_asked.update_value(|asked| *asked += 1);
+        self.queue.set(Some((room.clone(), Ok(after))));
+        let action = Action::MoveInQueue {
+            position,
+            before,
+            version,
+        };
+        self.execute(room, action);
     }
 
     pub fn load_queue_again(self) {
@@ -194,9 +331,12 @@ impl App {
         let Some(profile) = self.viewer.get_untracked() else {
             return;
         };
-        self.heart.set(Some((profile.clone(), uri.clone(), saved)));
+        if self.is_shown(&profile, &uri) {
+            self.heart.set(Some((profile.clone(), uri.clone(), saved)));
+        }
         self.shelves
-            .update(|shelves| shelves.outdated(&profile, &Shelf::Liked));
+            .update(|shelves| shelves.saved(&profile, &uri, saved));
+        self.library_changes.update(|count| *count += 1);
         spawn_local(async move {
             let save = Save {
                 profile: profile.clone(),
@@ -206,6 +346,10 @@ impl App {
             let done = api::tell("/api/save", &save).await;
             if let Err(error) = self.noted(done) {
                 self.say(error);
+                // The list shows what did not happen.
+                self.shelves
+                    .update(|shelves| shelves.saved(&profile, &uri, true));
+                self.library_changes.update(|count| *count += 1);
                 if self.is_shown(&profile, &uri) {
                     self.heart.set(Some((profile, uri, !saved)));
                 }

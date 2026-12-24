@@ -18,6 +18,7 @@ use super::style::Look;
 
 pub const CONTROL: f32 = 36.0;
 const GLYPH: f32 = 18.0;
+const PLAY_GLYPH: f32 = 20.0;
 
 pub const REGULAR: Font = Font::with_name("Noto Sans");
 pub const SEMIBOLD: Font = Font {
@@ -160,12 +161,39 @@ pub fn icon_button<'a, M: Clone + 'a>(
     } else {
         look.muted.scale_alpha(0.4)
     };
+    let ghost = move |status| look.ghost(status, false, radius::PILL);
+    round(icon, label, look, color, on_press, ghost)
+}
+
+/// An icon that is filled while what it stands for is on.
+pub fn icon_switch<'a, M: Clone + 'a>(
+    icon: Icon,
+    label: impl IntoFragment<'a>,
+    is_on: bool,
+    look: Look,
+    on_press: M,
+) -> Element<'a, M> {
+    if !is_on {
+        return icon_button(icon, label, look, look.muted, Some(on_press));
+    }
+    let filled = move |status| Look::filled(status, look.accent, look.on_accent);
+    round(icon, label, look, look.on_accent, Some(on_press), filled)
+}
+
+fn round<'a, M: Clone + 'a>(
+    icon: Icon,
+    label: impl IntoFragment<'a>,
+    look: Look,
+    color: Color,
+    on_press: Option<M>,
+    style: impl Fn(button::Status) -> button::Style + 'a,
+) -> Element<'a, M> {
     let control = button(container(glyph(icon, GLYPH, color)).center(Length::Fill))
         .width(CONTROL)
         .height(CONTROL)
         .padding(0)
         .on_press_maybe(on_press)
-        .style(move |_, status| look.ghost(status, false, radius::PILL));
+        .style(move |_, status| style(status));
     hint(control, label, look)
 }
 
@@ -181,7 +209,9 @@ pub fn play_button<'a, M: Clone + 'a>(
     } else {
         Icon::PlayFilled
     };
-    let glyph = glyph(icon, side * 0.45, look.on_lamp);
+    // Whole, even sizes keep the gap between the pause bars sharp.
+    let size = ((side / 4.0).round() * 2.0).max(PLAY_GLYPH);
+    let glyph = glyph(icon, size, look.on_lamp);
     let control = button(container(glyph).center(Length::Fill))
         .width(side)
         .height(side)
@@ -311,12 +341,27 @@ pub fn thin() -> scrollable::Direction {
 }
 
 pub fn scroll<'a, M: 'a>(content: impl Into<Element<'a, M>>, look: Look) -> Element<'a, M> {
+    scrolling(content, look).into()
+}
+
+/// Like [`scroll`], for a list that is moved by its name.
+pub fn scroll_named<'a, M: 'a>(
+    name: &'static str,
+    content: impl Into<Element<'a, M>>,
+    look: Look,
+) -> Element<'a, M> {
+    scrolling(content, look).id(name).into()
+}
+
+fn scrolling<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    look: Look,
+) -> scrollable::Scrollable<'a, M> {
     scrollable(content)
         .direction(thin())
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |theme, status| look.scroll(theme, status))
-        .into()
 }
 
 /// Lays `items` out in as many columns of at least `min` as fit into `width`.

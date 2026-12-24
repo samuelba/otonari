@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use otonari_core::api::sentence;
 use otonari_core::{
-    Action, Answer, Command, Event, MediaKind, MediaUri, Output, OutputId, ProfileId, Query,
-    Repeat, State, Volume,
+    Action, Answer, Command, Event, MediaKind, MediaUri, Output, OutputId, Period, ProfileId,
+    Query, Repeat, State, Volume,
 };
 use otonari_engine::{Engine, EngineError};
 use rmcp::handler::server::wrapper::Parameters;
@@ -296,7 +296,9 @@ impl Dj {
             .clone();
         let query = match library.what {
             Shelf::LikedSongs => Query::LikedTracks { offset },
-            Shelf::TopSongs => Query::TopTracks,
+            Shelf::TopSongs => Query::TopTracks {
+                period: Period::default(),
+            },
             Shelf::TopArtists => Query::TopArtists,
             Shelf::Recent => Query::RecentTracks,
             Shelf::Playlists => Query::Playlists { offset },
@@ -304,7 +306,7 @@ impl Dj {
         };
         let is_whole = matches!(
             query,
-            Query::TopTracks | Query::TopArtists | Query::RecentTracks
+            Query::TopTracks { .. } | Query::TopArtists | Query::RecentTracks
         );
         if is_whole && offset > 0 {
             return Ok(Json(Found::default()));

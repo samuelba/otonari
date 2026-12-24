@@ -13,6 +13,9 @@ use crate::client::Call;
 use crate::wire::Track;
 use crate::{Spotify, SpotifyError};
 
+pub(crate) const PLAYBACK: &str = "/me/player";
+pub(crate) const DEVICES: &str = "/me/player/devices";
+
 /// What to start.
 #[derive(Debug, Clone, Copy)]
 pub enum Start<'a> {
@@ -64,13 +67,13 @@ struct Current {
 
 impl Spotify {
     pub async fn devices(&self) -> Result<Vec<Output>, SpotifyError> {
-        let Devices { devices } = self.fetch(Call::get("/me/player/devices")).await?;
+        let Devices { devices } = self.fetch(Call::get(DEVICES)).await?;
         Ok(devices.into_iter().filter_map(Device::output).collect())
     }
 
     /// The device that plays and what it plays. `None` when there is none.
     pub async fn playing(&self) -> Result<Option<Output>, SpotifyError> {
-        let call = Call::get("/me/player").query("additional_types", "track,episode");
+        let call = Call::get(PLAYBACK).query("additional_types", "track,episode");
         let response = self.send(call).await?;
         if response.status() == StatusCode::NO_CONTENT {
             return Ok(None);

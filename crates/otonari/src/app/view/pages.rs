@@ -4,14 +4,25 @@ use std::num::NonZeroU32;
 
 use iced::widget::{Column, Row, button, column, container, row, space, text, text_input};
 use iced::{Alignment, Length};
-use otonari_core::client::{List, Shelf};
-use otonari_core::{Action, Entry, Item, MediaKind, OutputId, PlayMode};
+use otonari_core::client::{List, MOODS, Made, PERIODS, Shelf, Subject};
+use otonari_core::{Action, Entry, Item, MediaKind, OutputId, Period, PlayMode};
 use otonari_design::{radius, space as gap};
 
 use super::super::icon::Icon;
-use super::super::{App, Message, Page, SEARCH, art, widget};
+use super::super::sortable::sortable;
+use super::super::{App, CONTENT, MOST_PLAYED, Message, Page, SEARCH, art, widget};
 use super::lists::Track;
+use super::menu::{offer, with_menu};
 use super::{Layout, View};
+
+/// What is above a list.
+struct Head<'a> {
+    kind: &'a str,
+    title: &'a str,
+    subtitle: &'a str,
+    cover: Option<View<'a>>,
+    actions: View<'a>,
+}
 
 impl App {
     pub(super) fn home(&self) -> View<'_> {
@@ -21,13 +32,54 @@ impl App {
         };
         let greeting = format!("Hello, {}", self.name(viewer));
         let people = (self.layout() != Layout::Desktop).then(|| self.people());
-        let mut page = column![widget::title(greeting, look), people].spacing(gap::XL);
+        let trouble = self.shelves.home_trouble(self.viewer());
+        let trouble = trouble.map(|error| self.trouble(error, Some(Message::Go(Page::Home))));
+        let mut page = column![widget::title(greeting, look), people, trouble].spacing(gap::XL);
         for shelf in otonari_core::client::HOME {
             if let Some(section) = self.section(&shelf) {
                 page = page.push(section);
             }
+            if shelf == Shelf::Recent {
+                let mixes = self.made_section("Top mixes", &self.mixes());
+                let stations = self.made_section("Stations", &self.stations());
+                page = page.push(self.moods()).push(mixes).push(stations);
+            }
         }
         page.into()
+    }
+
+    /// Those with songs.
+    pub(in super::super) fn mixes(&self) -> Vec<Made> {
+        let mix = |period| {
+            let list = self.shelf(&Shelf::Mix(period))?;
+            (!list.tracks.is_empty()).then(|| Made::mix(period, Some(list)))
+        };
+        PERIODS.into_iter().filter_map(mix).collect()
+    }
+
+    /// For the songs played the most.
+    pub(in super::super) fn stations(&self) -> Vec<Made> {
+        let songs = self.shelf(&Shelf::Mix(Period::default()));
+        songs.map(Made::stations).unwrap_or_default()
+    }
+
+    fn made_section(&self, name: &'static str, all: &[Made]) -> Option<View<'_>> {
+        let tiles = self.made_tiles(all);
+        let content = column![widget::heading(name, self.look), tiles].spacing(gap::M);
+        (!all.is_empty()).then(|| content.into())
+    }
+
+    fn moods(&self) -> View<'_> {
+        let look = self.look;
+        let moods = MOODS.map(|mood| {
+            let page = Page::Made(Made::mood(mood));
+            widget::pill(mood.name(), false, look, Message::Go(page))
+        });
+        let moods = Row::with_children(moods).spacing(gap::S);
+        let moods = moods.wrap().vertical_spacing(gap::S);
+        column![widget::heading("Moods", look), moods]
+            .spacing(gap::M)
+            .into()
     }
 
     fn section(&self, shelf: &Shelf) -> Option<View<'_>> {
@@ -36,20 +88,18 @@ impl App {
         let (name, all) = match shelf {
             Shelf::Recent => ("Jump back in", None),
             Shelf::Playlists => ("Playlists", Some(Page::Library(Shelf::Playlists))),
-            Shelf::TopTracks => ("Played the most", None),
+            Shelf::Mix(_) => ("Played the most", None),
             _ => ("Favourite artists", None),
         };
-        let content: View<'_> = if let Some(error) = &list.error {
-            self.trouble(error, Some(Message::Go(Page::Home)))
-        } else if !list.entries.is_empty() {
+        let content: View<'_> = if !list.entries.is_empty() {
             self.covers(list.entries.iter(), Some(1))
         } else if list.tracks.is_empty() {
-            // An empty library needs no headings.
+            // An empty library needs no headings, and what went wrong is said once above.
             list.loading.then(|| widget::note("Loading…", self.look))?
         } else if *shelf == Shelf::Recent {
             self.recent(&list.tracks)
         } else {
-            let tracks = list.tracks.iter().take(5);
+            let tracks = list.tracks.iter().take(MOST_PLAYED);
             Column::with_children(tracks.map(|item| self.single(item))).into()
         };
         let all = all.map(|page| {
@@ -104,7 +154,7 @@ impl App {
             .align_y(Alignment::Center);
             let play =
                 |uri: &otonari_core::MediaUri| Message::Play(vec![uri.clone()], PlayMode::Now);
-            button(content)
+            let tile = button(content)
                 .width(Length::Fill)
                 .padding(gap::S)
                 .on_press_maybe(item.uri.as_ref().map(play))
@@ -112,8 +162,8 @@ impl App {
                     let mut style = look.ghost(status, false, radius::CARD);
                     style.background.get_or_insert(look.surface[0].into());
                     style
-                })
-                .into()
+                });
+            with_menu(tile, Subject::track(item, None))
         });
         widget::tiles(tiles, width, min)
     }
@@ -150,12 +200,15 @@ impl App {
         if self.viewer().is_none() {
             return self.nobody();
         }
-        let field = text_input("Songs, artists, albums, playlists", &self.search.text)
-            .id(SEARCH)
-            .on_input(Message::Search)
-            .size(16)
-            .padding([gap::M, gap::L])
-            .style(move |_, status| look.input(status));
+        let field = text_input(
+            "Songs, artists, albums, playlists or a link",
+            &self.search.text,
+        )
+        .id(SEARCH)
+        .on_input(Message::Search)
+        .size(16)
+        .padding([gap::M, gap::L])
+        .style(move |_, status| look.input(status));
         let mut page = column![field].spacing(gap::XL);
         if let Some(error) = &self.search.error {
             let again = Message::Search(self.search.text.clone());
@@ -260,9 +313,6 @@ impl App {
         let look = self.look;
         let kind = entry.uri.kind();
         let is_artist = kind == MediaKind::Artist;
-        let side = if self.width() < 480.0 { 112.0 } else { 184.0 };
-        let picture = self.covers.get(entry.art_url.as_ref(), art::Size::Card);
-        let picture = picture.map(|picture| picture.handle.clone());
         let kind = match kind {
             MediaKind::Artist => "Artist",
             MediaKind::Playlist => "Playlist",
@@ -288,32 +338,92 @@ impl App {
             ]
             .spacing(gap::S)
         });
-        let subtitle =
-            (!entry.subtitle.is_empty()).then(|| text(&entry.subtitle).size(15).color(look.muted));
-        let names = column![
-            widget::note(kind, look),
-            text(&entry.title)
-                .size(if side > 150.0 { 32 } else { 22 })
-                .font(widget::BOLD),
-            subtitle,
-            space().height(gap::XS),
-            play
-        ]
-        .spacing(gap::S)
-        .width(Length::Fill);
-        let head = row![widget::cover(picture, side, is_artist, look), names]
-            .spacing(gap::XL)
-            .align_y(Alignment::Center);
-        let back = widget::icon_button(Icon::Back, "Back", look, look.text, Some(Message::Back));
+        let more = Some(offer(Subject::entry(entry)));
+        let more = widget::icon_button(Icon::More, "More", look, look.text, more);
+        let head = Head {
+            kind,
+            title: &entry.title,
+            subtitle: &entry.subtitle,
+            cover: Some(self.head_cover(entry.art_url.as_ref(), is_artist)),
+            actions: row![play, more].spacing(gap::S).into(),
+        };
         let albums = is_artist.then(|| widget::heading("Albums", look));
         column![
-            back,
-            head,
+            self.head(head),
             albums,
             self.contents(&shelf, self.shelf(&shelf))
         ]
         .spacing(gap::L)
         .into()
+    }
+
+    /// A mix or a station with its songs, or a mood with its playlists.
+    pub(super) fn made<'a>(&'a self, made: &'a Made) -> View<'a> {
+        let look = self.look;
+        let list = self.shelf(&made.shelf);
+        let has_songs = list.is_some_and(|list| !list.tracks.is_empty());
+        let actions = has_songs.then(|| {
+            let play = Message::PlayAll(made.shelf.clone());
+            let keep = self.keeping.is_none().then(|| Message::Keep(made.clone()));
+            row![
+                widget::primary(Some(Icon::Play), "Play", look, Some(play)),
+                widget::secondary(Some(Icon::Plus), "Save as a playlist", look, keep)
+            ]
+            .spacing(gap::S)
+            .wrap()
+            .vertical_spacing(gap::S)
+        });
+        let is_mood = matches!(made.shelf, Shelf::Mood(_));
+        let head = Head {
+            kind: made.kind,
+            title: &made.title,
+            subtitle: &made.subtitle,
+            cover: (!is_mood).then(|| self.head_cover(self.art_of(made).as_ref(), false)),
+            actions: row![actions].into(),
+        };
+        column![self.head(head), self.contents(&made.shelf, list)]
+            .spacing(gap::L)
+            .into()
+    }
+
+    /// The songs of a mix change, and somebody else has others.
+    pub(in super::super) fn art_of(&self, made: &Made) -> Option<String> {
+        match made.shelf {
+            Shelf::Mix(period) => Made::mix(period, self.shelf(&made.shelf)).art_url,
+            _ => made.art_url.clone(),
+        }
+    }
+
+    fn head_side(&self) -> f32 {
+        if self.width() < 480.0 { 112.0 } else { 184.0 }
+    }
+
+    fn head_cover(&self, url: Option<&String>, is_round: bool) -> View<'_> {
+        let picture = self.covers.get(url, art::Size::Card);
+        let picture = picture.map(|picture| picture.handle.clone());
+        widget::cover(picture, self.head_side(), is_round, self.look)
+    }
+
+    fn head<'a>(&self, head: Head<'a>) -> View<'a> {
+        let look = self.look;
+        let subtitle =
+            (!head.subtitle.is_empty()).then(|| text(head.subtitle).size(15).color(look.muted));
+        let names = column![
+            widget::note(head.kind, look),
+            text(head.title)
+                .size(if self.head_side() > 150.0 { 32 } else { 22 })
+                .font(widget::BOLD),
+            subtitle,
+            space().height(gap::XS),
+            head.actions
+        ]
+        .spacing(gap::S)
+        .width(Length::Fill);
+        let back = widget::icon_button(Icon::Back, "Back", look, look.text, Some(Message::Back));
+        let about = row![head.cover, names]
+            .spacing(gap::XL)
+            .align_y(Alignment::Center);
+        column![back, about].spacing(gap::L).into()
     }
 
     pub(super) fn queue_page(&self) -> View<'_> {
@@ -331,7 +441,7 @@ impl App {
             clear
         ]
         .align_y(Alignment::Center);
-        column![head, self.queue_rows(self.width())]
+        column![head, self.queue_rows(CONTENT, self.width())]
             .spacing(gap::L)
             .into()
     }
@@ -349,7 +459,8 @@ impl App {
         (*room == self.leader()?.id).then_some(error)
     }
 
-    pub(super) fn queue_rows(&self, width: f32) -> View<'_> {
+    /// Its rows, `width` wide, in the list that scrolls as `inside`.
+    pub(super) fn queue_rows(&self, inside: &'static str, width: f32) -> View<'_> {
         let look = self.look;
         let Some(room) = self.leader() else {
             return widget::note("No room is chosen.", look);
@@ -377,6 +488,7 @@ impl App {
                 number: usize::try_from(index).ok(),
                 on_press: can_change.then(|| Message::Do(room.id.clone(), go)),
                 current: queue.current == Some(index),
+                within: None,
             };
             let remove = Message::Do(room.id.clone(), remove);
             let extras = can_change.then_some((Icon::Remove, "Remove", remove));
@@ -384,6 +496,10 @@ impl App {
             Some(self.track_with(track, extras, width))
         });
         let coming = queue.on_their_way().map(|text| widget::note(text, look));
-        Column::with_children(rows.chain(coming)).into()
+        if !queue.can_rearrange() {
+            return Column::with_children(rows.chain(coming)).into();
+        }
+        let scroll = move |by| Message::Scroll(inside, by);
+        sortable(rows, look, queue.version, Message::MoveInQueue, scroll)
     }
 }

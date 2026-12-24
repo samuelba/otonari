@@ -5,6 +5,8 @@ use leptos_router::components::A;
 use otonari_core::client::silence;
 use otonari_core::{Action, Output, OutputId};
 
+use super::menu::PlayingMenu;
+use super::pull::{Pull, PullPanel};
 use super::queue::QueueRows;
 use crate::api;
 use crate::app::{App, is_on, use_app};
@@ -48,6 +50,7 @@ pub fn PlayerBar() -> impl IntoView {
                     </span>
                 </A>
                 <HeartButton/>
+                <PlayingMenu/>
             </div>
             <div class="middle"><Controls/><Progress/></div>
             <div class="right"><RoomLink/><Volume/></div>
@@ -145,12 +148,13 @@ pub fn Playing() -> impl IntoView {
         }
         _ => app.go("/"),
     };
+    let pull = Pull::new(close);
     let backdrop = move || {
         let source = api::art(&art.get()?);
         Some(view! { <img class="backdrop" src=source alt=""/> })
     };
     view! {
-        <div class="playing">
+        <PullPanel pull class="playing">
             {backdrop}
             <header>
                 <IconButton icon=Icon::Down label="Close" press=close/>
@@ -167,12 +171,13 @@ pub fn Playing() -> impl IntoView {
                         <p class="by">{artist(app)}</p>
                     </div>
                     <HeartButton/>
+                    <PlayingMenu/>
                 </div>
                 <Progress/>
                 <Controls class="large"/>
                 <Volume/>
             </div>
             <section class="beside"><h2>"Queue"</h2><QueueRows/></section>
-        </div>
+        </PullPanel>
     }
 }

@@ -1,6 +1,6 @@
 // Against a household that does not exist: what the app shows and what it asks the server for.
 import { expect, test } from "@playwright/test";
-import { household, snapshot, songs, uri } from "./household.js";
+import { artists, household, snapshot, songs, uri } from "./household.js";
 
 const PHONE = { width: 390, height: 844 };
 const TABLET = { width: 820, height: 1180 };
@@ -27,6 +27,10 @@ for (const [device, viewport] of Object.entries({ PHONE, TABLET, DESKTOP })) {
       ["/library/playlists", "Sunday Slow"],
       [`/playlist/${uri("playlist", 1).split(":")[2]}`, "Slow Tram Home"],
       [`/artist/${uri("artist", 1).split(":")[2]}`, "Thin Walls"],
+      ["/mix/weeks", "Slow Tram Home"],
+      ["/mood/road_trip", "Sunday Slow"],
+      [`/station/artist/${uri("artist", 1).split(":")[2]}`, artists[0].title],
+      [`/station/track/${uri("track", 2).split(":")[2]}`, "Harbour Choir"],
       ["/rooms", "Study"],
       ["/queue", "In Living Room"],
       ["/playing", "Paper Lanterns"],
@@ -111,7 +115,7 @@ test("a song of a playlist says where it is", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: /Sunday Slow/ }).click();
   await expect(page.getByRole("heading", { name: "Sunday Slow" })).toBeVisible();
-  await page.getByRole("main").getByRole("button", { name: /Rain on the Awning/ }).click();
+  await page.getByRole("main").getByRole("button", { name: /Rain on the Awning Ada Voss/ }).click();
   await expect.poll(() => commands(sent).length).toBe(1);
   expect(commands(sent)[0].action.within).toEqual({ of: uri("playlist", 1), position: 3, length: 7 });
   await page.reload();
@@ -123,10 +127,10 @@ test("a song of a playlist says where it is", async ({ page }) => {
 test("the rest of a list comes while scrolling", async ({ page }) => {
   await household(page);
   await page.goto("/library/liked");
-  await expect(page.getByRole("button", { name: /Song 50/ })).toBeAttached();
-  await expect(page.getByRole("button", { name: /Song 60/ })).not.toBeAttached();
+  await expect(page.getByRole("button", { name: /^\d+ Song 50/ })).toBeAttached();
+  await expect(page.getByRole("button", { name: /^\d+ Song 60/ })).not.toBeAttached();
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
-  await expect(page.getByRole("button", { name: /Song 80/ })).toBeAttached();
+  await expect(page.getByRole("button", { name: /^\d+ Song 80/ })).toBeAttached();
 });
 
 test("a button shows at once what it does, and goes back when that failed", async ({ page }) => {

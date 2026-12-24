@@ -9,9 +9,10 @@ pub use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Form, Request, State};
 use axum::http::{Response, StatusCode};
-use axum::routing::post;
+use axum::routing::{get, post};
 pub use otonari_core::{
-    Action, Answer, Command, Event, OutputId, PlayMode, ProfileId, Query, Status, Volume, Within,
+    Action, Answer, Command, Edit, Event, OutputId, PlayMode, PlaylistChange, ProfileId, Query,
+    Status, Step, Volume, Within,
 };
 pub use otonari_engine::{Config, Engine, EngineError, Pace, Settings, Store};
 use otonari_sonos::monitor::Timing;
@@ -27,6 +28,8 @@ pub const OFFICE: &str = "sonos:RINCON_OFFICE";
 pub const BEDROOM: &str = "sonos:RINCON_BEDROOM";
 pub const COMPUTER: &str = "local";
 pub const PHONE: &str = "connect:phone";
+/// Starts like a JPEG.
+pub const COVER: &[u8] = b"\xff\xd8\xff a cover";
 /// Token and serial of each account in Sonos. `0` is the default account.
 pub const LINKED: [(&str, u32, &str); 2] = [("0", 3, "Sam's Mix"), ("0a1b2c3d", 7, "Lullabies")];
 
@@ -73,6 +76,10 @@ pub struct World {
     pub ended: Vec<String>,
     /// People Spotify answers nothing about devices.
     pub forbidden: Vec<String>,
+    /// Paths that Spotify has no allowance left for.
+    pub used_up: Vec<&'static str>,
+    /// Whose account was used to read what, in order.
+    pub asked: Vec<String>,
     /// People who are logged in on the phone.
     pub on_phone: Vec<String>,
     pub phone_volume: u8,
@@ -86,6 +93,8 @@ pub struct World {
     pub on_computer: Vec<String>,
     /// What Spotify can start there.
     pub computer: Option<(Arc<Mutex<fake::World>>, broadcast::Sender<Value>)>,
+    /// Whether Spotify fails to tell what a link leads to.
+    pub links_are_down: bool,
     /// Whether starting music seems to fail.
     pub cannot_start: bool,
     /// Whether Sonos plays everything from the default account.
@@ -96,6 +105,8 @@ pub struct World {
     /// Which room tells whom about its music.
     pub listeners: Vec<(&'static str, String)>,
     pub cancelled: usize,
+    /// How many covers the rooms were asked for.
+    pub covers: usize,
 }
 
 pub type Shared = Arc<Mutex<World>>;
@@ -166,7 +177,8 @@ async fn answer(
             .unwrap()
     };
     if request.uri().path() == "/getaa" {
-        return Response::new(Body::from("a cover"));
+        world.lock().unwrap().covers += 1;
+        return Response::new(Body::from(COVER));
     }
     let (parts, body) = request.into_parts();
     match parts.method.as_str() {
@@ -311,6 +323,22 @@ async fn answer(
             room.version += 1;
             format!("<NewUpdateID>{}</NewUpdateID>", room.version)
         }
+        "ReorderTracksInQueue" => {
+            if argument("UpdateID") != room.version.to_string() {
+                return refused(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+            let from: usize = argument("StartingIndex").parse().unwrap();
+            let before: usize = argument("InsertBefore").parse().unwrap();
+            let moved = room.queue.remove(from - 1);
+            let to = if before > from {
+                before - 2
+            } else {
+                before - 1
+            };
+            room.queue.insert(to, moved);
+            room.version += 1;
+            String::new()
+        }
         "SetAVTransportURI" => {
             let uri = argument("CurrentURI");
             uri.clone_into(&mut room.source);
@@ -431,6 +459,17 @@ fn track(letter: char) -> Value {
     json!({"uri": uri, "name": "Track", "artists": [], "duration_ms": 1000})
 }
 
+async fn link(State(world): State<Shared>) -> Response<Body> {
+    let status = if world.lock().unwrap().links_are_down {
+        503
+    } else {
+        200
+    };
+    let shared = json!({"title": "By Spotify"}).to_string();
+    let answer = Response::builder().status(status);
+    answer.body(Body::from(shared)).unwrap()
+}
+
 async fn spotify(State(world): State<Shared>, request: Request) -> Response<Body> {
     let person = request.headers()["authorization"].to_str().unwrap();
     let person = person.trim_start_matches("Bearer ").to_owned();
@@ -463,7 +502,16 @@ async fn spotify(State(world): State<Shared>, request: Request) -> Response<Body
             });
         }
         world.log.push(format!("{person}: {path}?{query}"));
+        if path.starts_with("/playlists/") {
+            return Response::new(Body::from(json!({"snapshot_id": "v2"}).to_string()));
+        }
         return Response::builder().status(204).body(Body::empty()).unwrap();
+    }
+    world.asked.push(format!("{person}: {path}"));
+    if world.used_up.contains(&path.as_str()) {
+        let answer = Response::builder().status(429).header("Retry-After", 2600);
+        let reason = json!({"error": {"reason": "QUOTA_EXCEEDED"}});
+        return answer.body(Body::from(reason.to_string())).unwrap();
     }
     let volume = world.phone_volume;
     let device = |id: &str, name: &str| json!({"id": id, "name": name, "volume_percent": volume});
@@ -508,6 +556,9 @@ async fn spotify(State(world): State<Shared>, request: Request) -> Response<Body
         "/artists/rrrrrrrrrrrrrrrrrrrrrr/albums" => {
             let album = format!("spotify:album:{}", "l".repeat(22));
             json!({"items": [{"uri": album, "name": "Album"}]})
+        }
+        "/playlists/pppppppppppppppppppppp" => {
+            json!({"snapshot_id": "v1", "owner": {"id": "sam"}, "collaborative": false})
         }
         "/playlists/pppppppppppppppppppppp/items" => {
             json!({"items": [{"item": track('a')}, {"item": track('b')}]})
@@ -563,6 +614,7 @@ impl Home {
         }
         let app = Router::new()
             .route("/api/token", post(token))
+            .route("/open/oembed", get(link))
             .fallback(spotify)
             .with_state(world.clone());
         let address = serve(app).await;
@@ -580,6 +632,7 @@ impl Home {
             spotify: Endpoints {
                 accounts: format!("http://{address}"),
                 api: format!("http://{address}/v1"),
+                open: format!("http://{address}/open"),
             },
             sonos: Timing {
                 silence: Duration::from_millis(20),
@@ -590,6 +643,7 @@ impl Home {
                 retry: Duration::from_millis(20),
             },
             network: None,
+            cache: None,
             pace: Pace {
                 first: Duration::from_millis(100),
                 between: Duration::from_millis(10),

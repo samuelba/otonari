@@ -1,19 +1,20 @@
 //! What happens when something is pressed or reported.
 
+use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::operation;
 use iced::{Task, window};
-use otonari_core::client::{HOME, Shelf, foresee, outcome};
+use otonari_core::client::{HOME, PERIODS, Shelf, foresee, outcome};
 use otonari_core::{
-    Action, Answer, Event, MediaKind, MediaUri, OutputId, PlayMode, Playback, Profile, ProfileId,
-    Query, Status, Volume,
+    Action, Answer, Event, MediaKind, MediaUri, OutputId, PlayMode, Playback, PlaylistChange,
+    Profile, ProfileId, Query, Queue, Status, Volume,
 };
 
 use super::art::{self, Key as CoverKey};
 use super::style::Look;
-use super::{App, CONTENT, Message, PREFS, Page, SEARCH, Seek, now_ms};
+use super::{App, CONTENT, MOST_PLAYED, Message, PREFS, Page, SEARCH, Seek, now_ms};
 use crate::desktop::mpris::{Control, Shown};
 
 const TYPING: Duration = Duration::from_millis(300);
@@ -32,6 +33,7 @@ impl App {
                 | Message::VolumeMoved(..)
                 | Message::VolumeSent(..)
                 | Message::Seeking(_)
+                | Message::Scroll(..)
                 | Message::Released
                 | Message::Resized(_)
         );
@@ -41,6 +43,7 @@ impl App {
         let mut tasks = vec![task];
         if before.0 != after.0 {
             self.search.results = None;
+            self.menu = None;
             tasks.extend([self.open_shelves(), self.look_up()]);
         }
         if before != after {
@@ -72,8 +75,7 @@ impl App {
                 return self.refresh_queue();
             }
             Message::Loaded(profile, shelf, offset, answer) => {
-                self.shelves
-                    .loaded(&profile, &shelf, offset, answer, now_ms());
+                return self.loaded(&profile, &shelf, offset, answer);
             }
             Message::More(shelf) => return self.load_more(shelf),
             Message::Search(text) => return self.type_search(text),
@@ -85,6 +87,7 @@ impl App {
             Message::Found(generation, answer) => self.found(generation, answer),
             Message::Play(media, mode) => return self.play(media, mode),
             Message::PlayAll(shelf) => return self.play_all(shelf),
+            Message::Keep(made) => return self.keep(&made),
             Message::PlayFrom(shelf, start) => return self.play_from(&shelf, start),
             Message::Gathered(wish, place, media) => match media {
                 _ if wish != self.wish => {}
@@ -93,6 +96,12 @@ impl App {
             },
             Message::PlayPause => return self.play_pause(),
             Message::Do(output, action) => return self.execute(output, action),
+            Message::MoveInQueue(from, before) => return self.move_in_queue(from, before),
+            Message::Rearrange(shelf, from, before) => return self.rearrange(&shelf, from, before),
+            Message::PlaylistChanged(who, list, done) => {
+                return self.playlist_changed(&who, &list, done);
+            }
+            Message::Scroll(list, y) => return scroll(list, y),
             Message::Done(command, done) => {
                 let settled = self.presses.settle(&self.state, command, done.is_ok());
                 if let Some(event) = settled {
@@ -117,18 +126,12 @@ impl App {
                 }
                 return self.seek_released();
             }
-            Message::QueueLoaded(output, queue) => match queue {
-                Err(error) if self.queue().is_some() => self.say(error),
-                queue => self.queue = Some((output, queue)),
-            },
+            Message::QueueLoaded(moves, output, queue) => self.know_queue(moves, output, queue),
             Message::Hearts(profile, uri, answer) => self.know_heart(profile, uri, answer),
             Message::Heart(uri, saved) => return self.save(uri, saved),
-            Message::Hearted(done) => {
-                if let Err(error) = done {
-                    self.say(error);
-                    return self.ask_heart();
-                }
-            }
+            Message::Hearted(who, uri, done) => return self.hearted(&who, &uri, done),
+            Message::Offer(subject, at) => return self.offer(*subject, at),
+            Message::Menu(pick) => return self.pick(pick),
             Message::Cover(key, picture) => self.covers.insert(key, picture),
             Message::Expand(room) => {
                 let is_open = self.expanded.as_ref() == Some(&room);
@@ -195,12 +198,13 @@ impl App {
         self.arrive()
     }
 
-    fn back(&mut self) -> Task<Message> {
+    pub(super) fn back(&mut self) -> Task<Message> {
         self.page = self.history.pop().unwrap_or(Page::Home);
         self.arrive()
     }
 
     fn arrive(&mut self) -> Task<Message> {
+        self.menu = None;
         self.setup.removing = None;
         let ready = match self.page {
             Page::Search => operation::focus(SEARCH),
@@ -212,16 +216,25 @@ impl App {
     }
 
     /// The lists the current page shows.
-    fn shelves_on(&self) -> Vec<Shelf> {
-        match &self.page {
-            Page::Home => HOME.to_vec(),
+    pub(super) fn shelves_on(&self) -> Vec<Shelf> {
+        let mut shelves = match &self.page {
+            Page::Home => {
+                let mixes = PERIODS.map(Shelf::Mix).into_iter();
+                let mixes = mixes.filter(|mix| !HOME.contains(mix));
+                HOME.into_iter().chain(mixes).collect()
+            }
             Page::Library(shelf) => vec![shelf.clone()],
             Page::Open(entry) => vec![Shelf::of(&entry.uri)],
+            Page::Made(made) => vec![made.shelf.clone()],
             _ => Vec::new(),
+        };
+        if self.chooses_playlist() && !shelves.contains(&Shelf::Playlists) {
+            shelves.push(Shelf::Playlists);
         }
+        shelves
     }
 
-    fn open_shelves(&mut self) -> Task<Message> {
+    pub(super) fn open_shelves(&mut self) -> Task<Message> {
         let Some(viewer) = self.viewer().cloned() else {
             return Task::none();
         };
@@ -233,7 +246,7 @@ impl App {
         Task::batch(missing.into_iter().map(load))
     }
 
-    fn load_more(&mut self, shelf: Shelf) -> Task<Message> {
+    pub(super) fn load_more(&mut self, shelf: Shelf) -> Task<Message> {
         let Some(viewer) = self.viewer().cloned() else {
             return Task::none();
         };
@@ -250,6 +263,25 @@ impl App {
             self.link.clone().ask(viewer.clone(), query),
             move |answer| Message::Loaded(viewer.clone(), shelf.clone(), offset, answer),
         )
+    }
+
+    fn loaded(
+        &mut self,
+        profile: &ProfileId,
+        shelf: &Shelf,
+        offset: u32,
+        answer: Result<Answer, String>,
+    ) -> Task<Message> {
+        let is_stale = self
+            .shelves
+            .loaded(profile, shelf, offset, answer, now_ms());
+        if is_stale {
+            self.open_shelves()
+        } else if *shelf == Shelf::Playlists {
+            self.load_targets()
+        } else {
+            Task::none()
+        }
     }
 
     fn type_search(&mut self, text: String) -> Task<Message> {
@@ -329,6 +361,81 @@ impl App {
         })
     }
 
+    fn move_in_queue(&mut self, from: usize, before: usize) -> Task<Message> {
+        let place = |row: usize| NonZeroU32::new(u32::try_from(row).ok()?.checked_add(1)?);
+        let places = place(from).zip(place(before));
+        let queue = self.queue().filter(|queue| queue.can_rearrange());
+        let (Some((position, before)), Some(queue)) = (places, queue) else {
+            return Task::none();
+        };
+        let version = queue.version;
+        let room = self.leader().map(|leader| leader.id.clone());
+        let Some((room, after)) = room.zip(queue.rearranged(position, before)) else {
+            return Task::none();
+        };
+        self.queue = Some((room.clone(), Ok(after)));
+        self.queue_moves = self.queue_moves.wrapping_add(1);
+        let action = Action::MoveInQueue {
+            position,
+            before,
+            version,
+        };
+        self.execute(room, action)
+    }
+
+    fn rearrange(&mut self, shelf: &Shelf, from: usize, before: usize) -> Task<Message> {
+        let Some(viewer) = self.viewer().cloned() else {
+            return Task::none();
+        };
+        let change = self.shelves.rearrange(&viewer, shelf, from, before);
+        self.send_change(&viewer, shelf, change)
+    }
+
+    pub(super) fn take_out(&mut self, shelf: &Shelf, track: &MediaUri) -> Task<Message> {
+        let Some(viewer) = self.viewer().cloned() else {
+            return Task::none();
+        };
+        let change = self.shelves.remove(&viewer, shelf, track);
+        self.send_change(&viewer, shelf, change)
+    }
+
+    fn send_change(
+        &self,
+        profile: &ProfileId,
+        shelf: &Shelf,
+        change: Option<PlaylistChange>,
+    ) -> Task<Message> {
+        let Some(change) = change else {
+            return Task::none();
+        };
+        let (profile, shelf) = (profile.clone(), shelf.clone());
+        let version = self.link.clone().change_playlist(profile.clone(), change);
+        Task::perform(version, move |version| {
+            Message::PlaylistChanged(profile.clone(), shelf.clone(), version)
+        })
+    }
+
+    fn playlist_changed(
+        &mut self,
+        profile: &ProfileId,
+        shelf: &Shelf,
+        version: Result<String, String>,
+    ) -> Task<Message> {
+        match version {
+            Ok(version) => {
+                let next = self.shelves.changed(profile, shelf, Some(version));
+                // Something may have been added meanwhile.
+                let open = self.open_shelves();
+                Task::batch([self.send_change(profile, shelf, next), open])
+            }
+            Err(error) => {
+                self.shelves.changed(profile, shelf, None);
+                self.say(error);
+                self.open_shelves()
+            }
+        }
+    }
+
     /// Does `action` in the room that is in the player.
     fn act(&mut self, action: Action) -> Task<Message> {
         match self.output().map(|output| output.id.clone()) {
@@ -404,11 +511,22 @@ impl App {
         }
         match self.leader().map(|leader| leader.id.clone()) {
             Some(output @ (OutputId::Sonos(_) | OutputId::Local)) => {
+                let moves = self.queue_moves;
                 Task::perform(self.link.clone().queue(output.clone()), move |queue| {
-                    Message::QueueLoaded(output.clone(), queue)
+                    Message::QueueLoaded(moves, output.clone(), queue)
                 })
             }
             _ => Task::none(),
+        }
+    }
+
+    fn know_queue(&mut self, moves: u32, output: OutputId, queue: Result<Queue, String>) {
+        if moves != self.queue_moves {
+            return; // It still has the old order.
+        }
+        match queue {
+            Err(error) if self.queue().is_some() => self.say(error),
+            queue => self.queue = Some((output, queue)),
         }
     }
 
@@ -437,13 +555,34 @@ impl App {
         }
     }
 
-    fn save(&mut self, uri: MediaUri, saved: bool) -> Task<Message> {
+    pub(super) fn save(&mut self, uri: MediaUri, saved: bool) -> Task<Message> {
         let Some(viewer) = self.viewer().cloned() else {
             return Task::none();
         };
-        self.heart = Some((viewer.clone(), uri.clone(), saved));
-        self.shelves.outdated(&viewer, &Shelf::Liked);
-        Task::perform(self.link.clone().save(viewer, uri, saved), Message::Hearted)
+        if self.playing_uri().as_ref() == Some(&uri) {
+            self.heart = Some((viewer.clone(), uri.clone(), saved));
+        }
+        self.shelves.saved(&viewer, &uri, saved);
+        let save = self.link.clone().save(viewer.clone(), uri.clone(), saved);
+        let save = Task::perform(save, move |done| {
+            Message::Hearted(viewer.clone(), uri.clone(), done)
+        });
+        Task::batch([save, self.open_shelves()])
+    }
+
+    fn hearted(
+        &mut self,
+        profile: &ProfileId,
+        uri: &MediaUri,
+        done: Result<(), String>,
+    ) -> Task<Message> {
+        let Err(error) = done else {
+            return Task::none();
+        };
+        self.say(error);
+        // The list shows what did not happen.
+        self.shelves.saved(profile, uri, true);
+        Task::batch([self.open_shelves(), self.ask_heart()])
     }
 
     fn load_covers(&mut self) -> Task<Message> {
@@ -464,11 +603,24 @@ impl App {
         let mut urls: Vec<_> = items.map(|item| (item.art_url.as_ref(), Row)).collect();
         for shelf in self.shelves_on() {
             if let Some(list) = self.shelf(&shelf) {
-                urls.extend(list.tracks.iter().map(|item| (item.art_url.as_ref(), Row)));
+                let most = match (&self.page, &shelf) {
+                    (Page::Home, Shelf::Mix(_)) if !HOME.contains(&shelf) => 0,
+                    (Page::Home, Shelf::Mix(_)) => MOST_PLAYED,
+                    _ => usize::MAX,
+                };
+                let tracks = list.tracks.iter().take(most);
+                urls.extend(tracks.map(|item| (item.art_url.as_ref(), Row)));
                 let entries = list.entries.iter();
                 urls.extend(entries.map(|entry| (entry.art_url.as_ref(), Card)));
             }
         }
+        let made: Vec<_> = match &self.page {
+            Page::Home => self.mixes().into_iter().chain(self.stations()).collect(),
+            Page::Made(made) => vec![made.clone()],
+            _ => Vec::new(),
+        };
+        let made: Vec<_> = made.iter().map(|made| self.art_of(made)).collect();
+        urls.extend(made.iter().map(|url| (url.as_ref(), Card)));
         match (&self.page, &self.search.results) {
             (Page::Playing, _) => {
                 urls.push((self.item().and_then(|item| item.art_url.as_ref()), Full));
@@ -484,6 +636,11 @@ impl App {
         }
         if let (Page::Queue | Page::Playing, Some((_, Ok(queue)))) = (&self.page, &self.queue) {
             urls.extend(queue.items.iter().map(|item| (item.art_url.as_ref(), Row)));
+        }
+        if let Some((menu, _)) = &self.menu {
+            let subject = &menu.subject;
+            let size = art::Size::listed(subject.uri.kind());
+            urls.push((subject.art_url.as_ref(), size));
         }
         let urls = urls.into_iter();
         urls.filter_map(|(url, size)| Some((url?.clone(), size)))
@@ -548,6 +705,12 @@ impl App {
         match (key.as_ref(), modifiers.command()) {
             (Key::Character("q"), true) => Task::done(Message::Close),
             _ if self.setup.open => Task::none(),
+            (key, _) if self.menu.is_some() => {
+                if key == Key::Named(Named::Escape) {
+                    self.menu = None;
+                }
+                Task::none()
+            }
             (Key::Named(Named::Space), false) => self.play_pause(),
             (Key::Named(Named::Escape), _) if !self.history.is_empty() => self.back(),
             (Key::Character("k" | "f"), true) | (Key::Character("/"), false) => {
@@ -576,6 +739,10 @@ impl App {
             self.prefs.save(&folder.join(PREFS));
         }
     }
+}
+
+fn scroll(list: &'static str, y: f32) -> Task<Message> {
+    operation::scroll_by(list, operation::AbsoluteOffset { x: 0.0, y })
 }
 
 /// Changes when somebody logs in or out, maybe to another account.

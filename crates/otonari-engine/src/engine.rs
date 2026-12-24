@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU16;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,11 +12,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use otonari_core::{DeviceId, Event, Output, OutputId, Playback, ProfileId, State};
 use otonari_sonos::monitor::{self, Changed, Timing, Update};
 use otonari_sonos::{Network, Speaker};
-use otonari_spotify::{Endpoints, Spotify, SpotifyError};
+use otonari_spotify::quota::UsedUp;
+use otonari_spotify::{Endpoints, Quota, Spotify, SpotifyError};
 use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio::task::{AbortHandle, JoinHandle};
 use tokio::time::{Instant, timeout};
 
+use crate::cache::Cache;
 use crate::limit::Limits;
 use crate::local::Local;
 use crate::logins::Logins;
@@ -41,6 +44,8 @@ pub struct Config {
     pub pace: Pace,
     /// Where the speakers are, instead of what the settings say.
     pub network: Option<SonosSettings>,
+    /// Where covers and lists are kept. Everything in there may be deleted. `None` keeps none.
+    pub cache: Option<PathBuf>,
 }
 
 impl Config {
@@ -52,6 +57,7 @@ impl Config {
             local: None,
             pace: Pace::default(),
             network: None,
+            cache: None,
         }
     }
 }
@@ -80,6 +86,7 @@ impl Drop for Background {
 #[derive(Debug)]
 pub(crate) struct Shared {
     pub store: Store,
+    pub cache: Cache,
     pub endpoints: Endpoints,
     pub http: reqwest::Client,
     /// Follows no redirects, so that it only talks to hosts that were checked.
@@ -88,6 +95,7 @@ pub(crate) struct Shared {
     state: Mutex<State>,
     settings: Mutex<Settings>,
     pub logins: Mutex<Logins>,
+    pub quota: Quota,
     events: broadcast::Sender<Event>,
     speakers: Mutex<BTreeMap<DeviceId, Speaker>>,
     /// Which accounts see a Connect device.
@@ -136,10 +144,17 @@ impl Engine {
             event_address: place.event_address,
             timing: config.sonos,
         };
+        // Without it, Spotify only has to refuse once more.
+        let used_up = config.store.used_up().unwrap_or_else(|error| {
+            let error = &error as &dyn std::error::Error;
+            tracing::warn!(error, "cannot read what Spotify refuses");
+            UsedUp::default()
+        });
         let (changed, changes) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
             changed,
             store: config.store,
+            cache: Cache::new(config.cache),
             endpoints: config.spotify,
             http: reqwest::Client::new(),
             pictures,
@@ -147,6 +162,7 @@ impl Engine {
             state: Mutex::default(),
             settings: Mutex::new(settings),
             logins: Mutex::default(),
+            quota: Quota::new(used_up),
             events: broadcast::Sender::new(BACKLOG),
             speakers: Mutex::default(),
             devices: Mutex::default(),
@@ -169,6 +185,8 @@ impl Engine {
         let others = vec![
             tokio::spawn(shared.clone().follow_sonos(updates)),
             tokio::spawn(connect::follow(shared.clone())),
+            tokio::spawn(save_used_up(shared.store.clone(), shared.quota.changes())),
+            tokio::spawn(shared.cache.clone().tidy()),
         ];
         Ok(Self {
             shared,
@@ -425,6 +443,16 @@ impl Shared {
                     .collect();
             }
             self.publish(|state| sonos::events(state, &self.settings(), update, now_ms()));
+        }
+    }
+}
+
+async fn save_used_up(store: Store, mut changes: watch::Receiver<UsedUp>) {
+    while changes.changed().await.is_ok() {
+        let used_up = changes.borrow_and_update().clone();
+        if let Err(error) = store.save_used_up(&used_up) {
+            let error = &error as &dyn std::error::Error;
+            tracing::warn!(error, "cannot save what Spotify refuses");
         }
     }
 }

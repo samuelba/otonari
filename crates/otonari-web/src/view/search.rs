@@ -25,7 +25,7 @@ fn Field() -> impl IntoView {
             let _ = field.focus();
         }
     });
-    let label = "Songs, artists, albums, playlists";
+    let label = "Songs, artists, albums, playlists or a link";
     view! {
         <h1 class="hidden">"Search"</h1>
         <input

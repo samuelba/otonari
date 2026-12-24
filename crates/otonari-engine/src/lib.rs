@@ -1,11 +1,13 @@
 //! Knows the whole household. The desktop app, the server and the DJ all talk to an [`Engine`], so
 //! that rules such as volume limits hold for everybody.
 
-mod art;
+pub mod art;
 mod browse;
+mod cache;
 mod connect;
 pub mod engine;
 pub mod error;
+mod foresee;
 mod limit;
 mod local;
 mod logins;

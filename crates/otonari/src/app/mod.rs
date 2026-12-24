@@ -2,8 +2,11 @@
 
 mod art;
 mod icon;
+mod menu;
+mod pointed;
 mod prefs;
 mod settings;
+mod sortable;
 mod style;
 mod update;
 mod view;
@@ -16,11 +19,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use iced::keyboard;
-use iced::{Size, Subscription, Task, Theme, window};
-use otonari_core::client::{Dials, Followed, List, Place, Presses, Shelf, Shelves};
+use iced::{Point, Size, Subscription, Task, Theme, window};
+use otonari_core::client::{
+    Dials, Followed, List, Made, Menu, Place, Presses, Shelf, Shelves, Subject,
+};
 use otonari_core::{
-    Action, Answer, Entry, Event, Item, MediaUri, Output, OutputId, PlayMode, ProfileId, Queue,
-    SearchResults, State, Status, Volume,
+    Action, Answer, Edit, Entry, Event, Item, MediaUri, Output, OutputId, PlayMode, ProfileId,
+    Queue, SearchResults, State, Status, Volume,
 };
 use otonari_design::Scheme;
 use tokio::sync::watch;
@@ -30,6 +35,7 @@ use crate::desktop::mpris::{Control, Shown};
 use crate::desktop::{appearance, mpris};
 use crate::link::Link;
 use art::Covers;
+use menu::Pick;
 use prefs::Prefs;
 use settings::{Setting, Setup};
 use style::Look;
@@ -37,6 +43,10 @@ use style::Look;
 const PREFS: &str = "window.json";
 const SEARCH: &str = "search";
 const CONTENT: &str = "content";
+/// The queue next to what plays.
+const BESIDE: &str = "beside";
+/// How many of the songs played the most are on the first page.
+const MOST_PLAYED: usize = 5;
 const MIN_SIZE: Size = Size::new(360.0, 560.0);
 
 /// `folder` has the settings, and what the window remembers.
@@ -79,6 +89,8 @@ pub enum Page {
     Library(Shelf),
     /// An album, a playlist or an artist.
     Open(Entry),
+    /// A mix, a mood or a station.
+    Made(Made),
     Rooms,
     Queue,
     Playing,
@@ -102,9 +114,19 @@ pub enum Message {
     Found(u64, Result<Answer, String>),
     Play(Vec<MediaUri>, PlayMode),
     PlayAll(Shelf),
+    /// Makes a playlist with the same songs.
+    Keep(Made),
     /// Plays the tracks of a list from this one on.
     PlayFrom(Shelf, usize),
     Do(OutputId, Action),
+    /// Puts a row of the queue in front of another one.
+    MoveInQueue(usize, usize),
+    /// The same in a playlist.
+    Rearrange(Shelf, usize, usize),
+    /// With the new version of the playlist.
+    PlaylistChanged(ProfileId, Shelf, Result<String, String>),
+    /// Moves a list on while something is dragged at its edge.
+    Scroll(&'static str, f32),
     /// The text says what happened when it is not obvious.
     Done(u64, Result<Option<String>, String>),
     VolumeMoved(OutputId, f32),
@@ -112,10 +134,15 @@ pub enum Message {
     Seeking(f32),
     /// The pointer let go, wherever it is.
     Released,
-    QueueLoaded(OutputId, Result<Queue, String>),
+    /// With how many moves had been shown when it was asked for.
+    QueueLoaded(u32, OutputId, Result<Queue, String>),
     Hearts(ProfileId, MediaUri, Result<Answer, String>),
     Heart(MediaUri, bool),
-    Hearted(Result<(), String>),
+    /// Whether that changed the library.
+    Hearted(ProfileId, MediaUri, Result<(), String>),
+    /// Opens a menu there.
+    Offer(Box<Subject>, Point),
+    Menu(Pick),
     /// Gathered from a list that is longer than what is shown, for the wish with this number.
     Gathered(u64, Place, Result<Vec<MediaUri>, String>),
     PlayPause,
@@ -182,9 +209,13 @@ pub struct App {
     /// Counts what was asked to play, so that a list that took long does not replace later music.
     wish: u64,
     queue: Option<(OutputId, Result<Queue, String>)>,
+    queue_moves: u32,
     /// Whether the viewer has saved a track.
     heart: Option<(ProfileId, MediaUri, bool)>,
     expanded: Option<OutputId>,
+    menu: Option<(Menu, Point)>,
+    /// Makes a mix into a playlist, until that is done.
+    keeping: Option<Edit>,
     setup: Setup,
     /// Open while AI agents get in.
     door: Option<Door>,
@@ -264,8 +295,11 @@ impl App {
             presses: Presses::default(),
             wish: 0,
             queue: None,
+            queue_moves: 0,
             heart: None,
             expanded: None,
+            menu: None,
+            keeping: None,
             setup,
             door: None,
             toast: None,

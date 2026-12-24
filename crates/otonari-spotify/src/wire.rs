@@ -9,7 +9,7 @@ use serde_json::Value;
 /// Album art is shown at up to 640 px, lists use the smallest above this.
 const ART_WIDTH: u32 = 300;
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct Paging {
     #[serde(default)]
     items: Vec<Value>,
@@ -21,18 +21,32 @@ pub struct Paging {
 
 impl Paging {
     pub fn page<W: DeserializeOwned, T>(self, convert: impl Fn(W) -> Option<T>) -> Page<T> {
+        self.placed(convert).0
+    }
+
+    /// Also tells where each item is in the whole list.
+    pub fn placed<W: DeserializeOwned, T>(
+        self,
+        convert: impl Fn(W) -> Option<T>,
+    ) -> (Page<T>, Vec<u32>) {
         let read = u32::try_from(self.items.len()).unwrap_or(u32::MAX);
         let next = self
             .next
             .filter(|_| read > 0)
             .map(|_| self.offset.saturating_add(read));
-        let items = self
-            .items
-            .into_iter()
-            .filter_map(|item| serde_json::from_value(item).ok())
-            .filter_map(convert)
-            .collect();
-        Page { items, next }
+        let (places, items) = (self.offset..)
+            .zip(self.items)
+            .filter_map(|(place, item)| {
+                let item = serde_json::from_value(item).ok()?;
+                Some((place, convert(item)?))
+            })
+            .unzip();
+        let page = Page {
+            items,
+            next,
+            order: None,
+        };
+        (page, places)
     }
 }
 
@@ -69,6 +83,11 @@ pub struct Track {
 }
 
 impl Track {
+    /// The one who is named first.
+    pub fn artist(&self) -> &str {
+        self.artists.first().map_or("", |artist| &artist.name)
+    }
+
     pub fn item(self) -> Item {
         let album = self.album.or(self.show).unwrap_or_default();
         Item {
@@ -96,9 +115,12 @@ pub struct Row {
 }
 
 impl Row {
+    pub fn content(self) -> Option<Track> {
+        serde_json::from_value(self.item.or(self.track)?).ok()
+    }
+
     pub fn playable(self) -> Option<Item> {
-        let track = self.item.or(self.track)?;
-        serde_json::from_value::<Track>(track).ok()?.playable()
+        self.content()?.playable()
     }
 }
 
@@ -109,7 +131,34 @@ pub struct Saved {
 
 #[derive(Deserialize)]
 pub struct Owner {
+    id: Option<String>,
     display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Versioned {
+    pub snapshot_id: String,
+}
+
+#[derive(Deserialize)]
+pub struct OwnerId {
+    pub id: String,
+}
+
+/// What a link shows in a chat.
+#[derive(Deserialize)]
+pub struct Shared {
+    pub title: String,
+    pub thumbnail_url: Option<String>,
+}
+
+/// Who may change a playlist, and which version it is.
+#[derive(Deserialize)]
+pub struct Rights {
+    pub snapshot_id: String,
+    pub owner: OwnerId,
+    #[serde(default)]
+    pub collaborative: bool,
 }
 
 /// An album, artist or playlist.
@@ -122,9 +171,22 @@ pub struct Collection {
     #[serde(default)]
     artists: Vec<Named>,
     owner: Option<Owner>,
+    #[serde(default)]
+    collaborative: bool,
 }
 
 impl Collection {
+    /// For a playlist: also tells whose it is, seen from the account called `id`.
+    pub fn entry_for(self, id: Option<&str>) -> Entry {
+        let owner = self.owner.as_ref().and_then(|owner| owner.id.as_deref());
+        let is_own = owner.zip(id).map(|(owner, id)| owner == id);
+        Entry {
+            can_change: self.collaborative || is_own == Some(true),
+            is_own,
+            ..self.entry()
+        }
+    }
+
     pub fn entry(self) -> Entry {
         let owner = self.owner.and_then(|owner| owner.display_name);
         Entry {
@@ -132,6 +194,8 @@ impl Collection {
             title: self.name,
             subtitle: owner.unwrap_or_else(|| names(&self.artists)),
             art_url: art(self.images),
+            can_change: false,
+            is_own: None,
         }
     }
 }

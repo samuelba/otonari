@@ -272,6 +272,26 @@ impl Speaker {
         self.remove(track, queue).await.map(drop)
     }
 
+    /// Puts the track at `position` in front of the one at `before`, unless the queue is not the one
+    /// with `version` any more.
+    pub async fn move_in_queue(
+        &self,
+        position: u32,
+        before: u32,
+        version: u32,
+    ) -> Result<(), SpeakerError> {
+        let [position, before, version] = [position, before, version].map(|n| n.to_string());
+        let arguments = [
+            ("StartingIndex", position.as_str()),
+            ("NumberOfTracks", "1"),
+            ("InsertBefore", &before),
+            ("UpdateID", &version),
+        ];
+        self.change_queue("ReorderTracksInQueue", &arguments)
+            .await
+            .map(drop)
+    }
+
     pub async fn clear_queue(&self) -> Result<(), SpeakerError> {
         self.transport("RemoveAllTracksFromQueue", &[])
             .await

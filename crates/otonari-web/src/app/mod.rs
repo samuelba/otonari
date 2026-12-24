@@ -1,6 +1,7 @@
 //! What is on the screen, and what happens when something is pressed or reported.
 
 mod library;
+mod menu;
 mod play;
 
 use std::sync::Arc;
@@ -8,16 +9,16 @@ use std::sync::Arc;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use otonari_core::api::Setup;
-use otonari_core::client::{Dials, Followed, Presses, Shelves};
+use otonari_core::client::{Dials, Followed, Menu, Presses, Shelves};
 use otonari_core::{
-    Action, Event, Item, MediaUri, Output, OutputId, Profile, ProfileId, Queue, SearchResults,
-    State, Status,
+    Action, Edit, Event, Item, MediaUri, Output, OutputId, Profile, ProfileId, Queue,
+    SearchResults, State, Status,
 };
 use wasm_bindgen::JsCast as _;
 
 pub use self::play::{is_on, press};
 use crate::api::{self, Failure};
-use crate::prefs::Prefs;
+use crate::prefs::{self, Prefs};
 
 const TICK: std::time::Duration = std::time::Duration::from_millis(500);
 const TOAST: std::time::Duration = std::time::Duration::from_secs(6);
@@ -49,13 +50,6 @@ struct Seek {
     position: f64,
 }
 
-/// A track that offers what else can be done with it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Offer {
-    pub item: Item,
-    pub uri: MediaUri,
-}
-
 type Shown = Option<(OutputId, Result<Queue, String>)>;
 type Navigate = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -74,7 +68,11 @@ pub struct App {
     pub search: RwSignal<Search>,
     pub queue: RwSignal<Shown>,
     pub setup: RwSignal<Option<Setup>>,
-    pub offer: RwSignal<Option<Offer>>,
+    pub menu: RwSignal<Option<Menu>>,
+    /// Where the menu was asked for.
+    pub menu_at: RwSignal<(i32, i32)>,
+    /// Makes a mix into a playlist, until that is done.
+    pub keeping: RwSignal<Option<Edit>>,
     pub toast: RwSignal<Option<String>>,
     /// The engine's time, for progress bars.
     pub now: RwSignal<u64>,
@@ -83,6 +81,10 @@ pub struct App {
     followed: RwSignal<Followed>,
     heart: RwSignal<Option<(ProfileId, MediaUri, bool)>>,
     queue_changes: RwSignal<u32>,
+    /// Counts changes of libraries, so that the lists on the screen are opened again.
+    pub library_changes: RwSignal<u32>,
+    /// Counts what was looked up after following a link from elsewhere.
+    pub names_found: RwSignal<u32>,
     /// Counts questions, so that a late answer does not replace a newer one.
     queue_asked: StoredValue<u32>,
     toasts: StoredValue<u32>,
@@ -147,7 +149,9 @@ impl App {
             search: RwSignal::default(),
             queue: RwSignal::new(None),
             setup: RwSignal::new(None),
-            offer: RwSignal::new(None),
+            menu: RwSignal::new(None),
+            menu_at: RwSignal::new((0, 0)),
+            keeping: RwSignal::new(None),
             toast: RwSignal::new(None),
             now: RwSignal::new(0),
             dials: RwSignal::default(),
@@ -155,6 +159,8 @@ impl App {
             followed,
             heart: RwSignal::new(None),
             queue_changes: RwSignal::new(0),
+            library_changes: RwSignal::new(0),
+            names_found: RwSignal::new(0),
             queue_asked: StoredValue::new(0),
             toasts: StoredValue::new(0),
             listening: StoredValue::new(0),
@@ -189,6 +195,7 @@ impl App {
             self.source.track();
             if before.is_some() {
                 self.search.update(|search| search.results = None);
+                self.menu.set(None);
                 self.look_up();
             }
         });
@@ -317,6 +324,7 @@ impl App {
                 .with_untracked(|state| state.profiles().get(id).map(login));
             if new != Some(login(old)) {
                 self.shelves.update(|shelves| shelves.forget(id));
+                prefs::forget(id);
             }
         }
         self.follow();
@@ -351,6 +359,9 @@ impl App {
 
     /// Only keys that nothing else on the page wants.
     pub fn key(self, event: &web_sys::KeyboardEvent) {
+        if self.menu.with_untracked(Option::is_some) {
+            return;
+        }
         let target = event.target().and_then(|target| target.dyn_into().ok());
         let target = target.map(|target: web_sys::HtmlElement| target.tag_name());
         let is_typing = target.as_deref() == Some("INPUT");

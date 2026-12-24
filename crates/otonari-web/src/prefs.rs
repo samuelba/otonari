@@ -46,19 +46,39 @@ impl Prefs {
     }
 }
 
-/// Remembers what is behind a link, so that its page has a title when it is loaded again.
-pub fn remember(entry: &Entry) {
+/// Remembers what is behind a link, so that its page has a title when it is loaded again. Only for
+/// `viewer`: a playlist of one person is not another one's.
+pub fn remember(viewer: &ProfileId, entry: &Entry) {
+    // Its name has to be looked up.
+    if entry.title.is_empty() {
+        return;
+    }
     let storage = window().session_storage().ok().flatten();
     if let (Some(storage), Ok(text)) = (storage, serde_json::to_string(entry)) {
-        let _ = storage.set_item(&String::from(entry.uri.clone()), &text);
+        let _ = storage.set_item(&key(viewer, &entry.uri), &text);
     }
 }
 
-pub fn recall(uri: &MediaUri) -> Option<Entry> {
+pub fn recall(viewer: &ProfileId, uri: &MediaUri) -> Option<Entry> {
     let storage = window().session_storage().ok().flatten()?;
-    let text = storage
-        .get_item(&String::from(uri.clone()))
-        .ok()
-        .flatten()?;
+    let text = storage.get_item(&key(viewer, uri)).ok().flatten()?;
     serde_json::from_str(&text).ok()
+}
+
+/// Forgets what `viewer` saw, because they have another account now.
+pub fn forget(viewer: &ProfileId) {
+    let Some(storage) = window().session_storage().ok().flatten() else {
+        return;
+    };
+    let count = storage.length().unwrap_or_default();
+    let keys = (0..count).filter_map(|place| storage.key(place).ok().flatten());
+    let start = format!("{viewer} ");
+    let theirs: Vec<_> = keys.filter(|key| key.starts_with(&start)).collect();
+    for key in theirs {
+        let _ = storage.remove_item(&key);
+    }
+}
+
+fn key(viewer: &ProfileId, uri: &MediaUri) -> String {
+    format!("{viewer} {}", String::from(uri.clone()))
 }

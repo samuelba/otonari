@@ -23,7 +23,13 @@ export const songs = [
   ["A Song with a Name That Is Much Too Long for Any Phone", "Somebody and Everybody Else", "Long Names", 3725],
 ].map(song);
 
-const entry = (kind, n, title, subtitle = "") => ({ uri: uri(kind, n), title, subtitle, art_url: cover(n) });
+const entry = (kind, n, title, subtitle = "") => ({
+  uri: uri(kind, n),
+  title,
+  subtitle,
+  art_url: cover(n),
+  ...(kind === "playlist" && { can_change: subtitle === "Alex", is_own: subtitle === "Alex" }),
+});
 
 export const playlists = [
   entry("playlist", 1, "Sunday Slow", "Alex"),
@@ -32,7 +38,7 @@ export const playlists = [
   entry("playlist", 4, "Focus", "Robin"),
   entry("playlist", 5, "Summer 2019", "Alex"),
 ];
-const artists = ["Mira Halden", "Harbour Choir", "Ivo Lindqvist", "Ada Voss"].map((name, n) => entry("artist", n + 1, name));
+export const artists = ["Mira Halden", "Harbour Choir", "Ivo Lindqvist", "Ada Voss"].map((name, n) => entry("artist", n + 1, name));
 const albums = [entry("album", 1, "Evenings by the Water", "Mira Halden"), entry("album", 2, "Thin Walls", "Ivo Lindqvist")];
 
 const quiet = { status: "stopped", item: null, profile: null, position_ms: 0, measured_at_ms: 0, shuffle: false, repeat: "off" };
@@ -87,6 +93,11 @@ const page = (kind, items, next = null) => ({ [kind]: { items, next } });
 
 // `Liked songs` has two parts, so that scrolling loads something.
 const answers = {
+  mood: ({ offset }) =>
+    offset
+      ? page("entries", [playlists[0], { ...playlists[1], uri: uri("playlist", 50), title: "The Last One" }])
+      : page("entries", playlists, 10),
+  station: ({ of }) => page("tracks", [songs.find(({ uri }) => uri === of) ?? songs[0], ...songs.slice(3)]),
   recent_tracks: () => page("tracks", songs),
   top_tracks: () => page("tracks", songs),
   liked_tracks: ({ offset }) =>
@@ -94,12 +105,20 @@ const answers = {
   playlists: () => page("entries", playlists),
   top_artists: () => page("entries", artists),
   saved_albums: () => page("entries", albums),
-  tracks: () => page("tracks", songs),
+  // Only `Sunday Slow` belongs to Alex. Its fifth song is one that nothing can play.
+  tracks: ({ of }) => ({
+    tracks: {
+      ...page("tracks", songs).tracks,
+      order: { places: [0, 1, 2, 3, 5, 6, 7], version: of === uri("playlist", 1) ? "first" : undefined },
+    },
+  }),
   artist_albums: () => page("entries", albums),
   are_saved: ({ media }) => ({ saved: media.map(() => true) }),
-  search: ({ text }) => ({
-    found: text === "nothing" ? { tracks: [], albums: [], artists: [], playlists: [] } : { tracks: songs, albums, artists, playlists },
-  }),
+  search: ({ text }) => {
+    const all = { tracks: songs, albums, artists, playlists };
+    const isWanted = ({ uri }) => (text.startsWith("spotify:") ? uri === text : text !== "nothing");
+    return { found: Object.fromEntries(Object.entries(all).map(([kind, list]) => [kind, list.filter(isWanted)])) };
+  },
 };
 
 const more = (count, start) =>
@@ -111,7 +130,7 @@ const picture = (url) => {
 };
 
 // Answers for the server. Returns what the page asked for, and a way to tell it something.
-export async function household(page, { first = snapshot(), setup = {}, refuse } = {}) {
+export async function household(page, { first = snapshot(), setup = {}, queue = {}, refuse } = {}) {
   const sent = [];
   let socket;
   await page.routeWebSocket("**/api/events", (route) => {
@@ -129,7 +148,7 @@ export async function household(page, { first = snapshot(), setup = {}, refuse }
       case "/api/art":
         return route.fulfill({ contentType: "image/svg+xml", body: picture(url.searchParams.get("url")) });
       case "/api/queue":
-        return json({ items: songs, current: 1, version: 7, read_only: false });
+        return json({ items: songs, current: 1, version: 7, read_only: false, ...queue });
       case "/api/ask":
         return json(answers[body.query.ask](body.query));
       case "/api/setup":
@@ -152,8 +171,16 @@ export async function household(page, { first = snapshot(), setup = {}, refuse }
         ]);
     }
     sent.push({ path: url.pathname, body });
-    const error = refuse?.(body);
-    return error ? json({ error }, 502) : route.fulfill({ status: 204 });
+    const error = await refuse?.(body);
+    if (error) return json({ error }, 502);
+    switch (url.pathname) {
+      case "/api/change-playlist":
+        return json({ version: "second" });
+      case "/api/edit-playlists":
+        return json({ playlist: body.edit.playlist ?? uri("playlist", 9) });
+      default:
+        return route.fulfill({ status: 204 });
+    }
   });
   return { sent, tell: (event) => socket.send(JSON.stringify(event)), drop: () => socket.close() };
 }

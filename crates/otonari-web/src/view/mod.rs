@@ -7,12 +7,16 @@ mod home;
 mod library;
 mod lists;
 mod login;
+mod made;
+mod menu;
 mod people;
 mod player;
+mod pull;
 mod queue;
 mod rooms;
 mod search;
 mod settings;
+mod sort;
 mod spotify;
 
 use leptos::prelude::*;
@@ -83,6 +87,10 @@ fn Shell() -> impl IntoView {
     on_cleanup(move || keys.remove());
     let location = use_location().pathname;
     let is_playing = Memo::new(move |_| location.get() == "/playing");
+    Effect::new(move |_| {
+        location.track();
+        app.menu.set(None);
+    });
     view! {
         <div class="shell" class:covered=is_playing>
             <Sidebar/>
@@ -96,6 +104,9 @@ fn Shell() -> impl IntoView {
                     <Route path=path!("/queue") view=queue::QueuePage/>
                     <Route path=path!("/playing") view=player::Playing/>
                     <Route path=path!("/settings") view=settings::Settings/>
+                    <Route path=path!("/mix/:name") view=|| view! { <made::MadePage kind="mix"/> }/>
+                    <Route path=path!("/mood/:name") view=|| view! { <made::MadePage kind="mood"/> }/>
+                    <Route path=path!("/station/*name") view=|| view! { <made::MadePage kind="station"/> }/>
                     <Route path=path!("/:kind/:id") view=collection::Collection/>
                 </Routes>
             </main>
@@ -108,7 +119,7 @@ fn Shell() -> impl IntoView {
             <Tabs/>
         </div>
         <Offline/>
-        <lists::OfferSheet/>
+        <menu::MenuSheet/>
     }
 }
 

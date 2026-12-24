@@ -25,7 +25,9 @@ impl Engine {
                 self.shared.log_out(&person.id)?;
             }
             Ok(())
-        })
+        })?;
+        self.shared.quota.forget();
+        Ok(())
     }
 
     pub fn add_person(&self, name: &str) -> Result<ProfileId, EngineError> {

@@ -3,7 +3,7 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use otonari_core::client::{silence, time};
-use otonari_core::{Action, MediaKind, Output, OutputId, Repeat};
+use otonari_core::{Action, MediaKind, MediaUri, Output, OutputId, Repeat};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::Closure;
 
@@ -121,6 +121,15 @@ pub const fn kind_name(kind: MediaKind) -> &'static str {
         MediaKind::Artist => "Artist",
         MediaKind::Playlist => "Playlist",
         _ => "Album",
+    }
+}
+
+/// `title`, or what it is while nobody knows its name.
+pub fn name_of(title: &str, uri: &MediaUri) -> String {
+    if title.is_empty() {
+        kind_name(uri.kind()).to_owned()
+    } else {
+        title.to_owned()
     }
 }
 

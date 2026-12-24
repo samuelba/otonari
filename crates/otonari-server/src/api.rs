@@ -9,11 +9,12 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER, SET_COOKIE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use otonari_core::api::{
-    AgentKey, Ask, BeginLogin, Change, Login, LoginPage, Problem, Save, Session, Setup,
-    SonosAccount, sentence,
+    AgentKey, Ask, BeginLogin, Change, ChangePlaylist, EditPlaylists, Edited, Login, LoginPage,
+    PlaylistVersion, Problem, Save, Session, Setup, SonosAccount, sentence,
 };
 use otonari_core::{Answer, Command, OutputId, Queue};
 use otonari_engine::EngineError;
+use otonari_engine::art::kind;
 use serde::Deserialize;
 
 use crate::guard::Token;
@@ -140,6 +141,22 @@ pub async fn save(State(server): State<Arc<Server>>, Json(save): Json<Save>) -> 
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub async fn change_playlist(
+    State(server): State<Arc<Server>>,
+    Json(ChangePlaylist { profile, change }): Json<ChangePlaylist>,
+) -> Result<Json<PlaylistVersion>> {
+    let version = server.engine.change_playlist(&profile, &change).await?;
+    Ok(Json(PlaylistVersion { version }))
+}
+
+pub async fn edit_playlists(
+    State(server): State<Arc<Server>>,
+    Json(EditPlaylists { profile, edit }): Json<EditPlaylists>,
+) -> Result<Json<Edited>> {
+    let playlist = server.engine.edit(&profile, &edit).await?;
+    Ok(Json(Edited { playlist }))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Of {
     output: OutputId,
@@ -162,37 +179,13 @@ pub async fn art(
     Query(Picture { url }): Query<Picture>,
 ) -> Result<Response> {
     let picture = server.engine.art(&url).await?;
+    // Whatever its sender says, nothing else is passed on.
     let kind = kind(&picture).ok_or(EngineError::NoPicture)?;
     let headers = [
         (CONTENT_TYPE, kind),
         (CACHE_CONTROL, "private, max-age=604800"),
     ];
     Ok((headers, picture).into_response())
-}
-
-/// What the picture is, whatever its sender says. Nothing else is passed on.
-fn kind(picture: &[u8]) -> Option<&'static str> {
-    match picture {
-        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
-        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
-        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
-        [
-            b'R',
-            b'I',
-            b'F',
-            b'F',
-            _,
-            _,
-            _,
-            _,
-            b'W',
-            b'E',
-            b'B',
-            b'P',
-            ..,
-        ] => Some("image/webp"),
-        _ => None,
-    }
 }
 
 pub async fn setup(State(server): State<Arc<Server>>) -> Json<Setup> {
@@ -310,15 +303,6 @@ pub async fn page_style() -> impl IntoResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_pictures_are_passed_on() {
-        assert_eq!(kind(b"\xff\xd8\xff\xe0rest"), Some("image/jpeg"));
-        assert_eq!(kind(b"RIFF1234WEBPrest"), Some("image/webp"));
-        for other in [&b"<svg onload=alert(1)>"[..], b"<html>", b""] {
-            assert_eq!(kind(other), None);
-        }
-    }
 
     #[test]
     fn errors_cannot_add_to_the_page() {

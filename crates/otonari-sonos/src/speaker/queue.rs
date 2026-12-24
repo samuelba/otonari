@@ -486,7 +486,7 @@ impl Speaker {
         }
     }
 
-    async fn change_queue(
+    pub(super) async fn change_queue(
         &self,
         action: &str,
         arguments: &[(&str, &str)],

@@ -387,11 +387,18 @@ impl Shared {
         limit: Volume,
     ) -> bool {
         let id = OutputId::Connect(device.clone());
-        let quiet = spotify.devices().await.is_ok_and(|devices| {
+        let volume = if let Ok(devices) = spotify.devices().await {
             let mut devices = devices.iter();
-            devices.any(|one| one.id == id && one.volume <= limit)
-        });
-        quiet || spotify.set_volume(device, limit).await.is_ok()
+            if devices.any(|one| one.id == id && one.volume <= limit) {
+                return true;
+            }
+            limit
+        } else {
+            // It may be quiet already, and must not get louder.
+            let known = self.state().outputs().get(&id).map(|one| one.volume);
+            known.map_or(limit, |known| known.min(limit))
+        };
+        spotify.set_volume(device, volume).await.is_ok()
     }
 
     /// For a device that could not be turned down before it played. Stops it if it still refuses.

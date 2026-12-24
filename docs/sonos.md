@@ -40,6 +40,10 @@ check, so Otonari never sends it.
 refused 50 with error 402. Each track takes the speaker about 80 ms, so Otonari starts to play after
 the first item and adds the rest meanwhile.
 
+`ReorderTracksInQueue` puts tracks in front of the one at `InsertBefore`, counted from 1 before the
+move. One more than the length of the queue means the end. It takes the same check, but its answer
+does not have the new version.
+
 ## Events
 
 Speakers send their state right after `SUBSCRIBE`. `AVTransport` events do not include the position,

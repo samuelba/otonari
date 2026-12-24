@@ -7,7 +7,7 @@ use otonari_core::{Action, MediaKind, OutputId, Repeat};
 use otonari_design::{radius, space as gap};
 
 use super::super::icon::Icon;
-use super::super::{App, Message, Page, art, now_ms, widget};
+use super::super::{App, BESIDE, Message, Page, art, now_ms, widget};
 use super::{Layout, View};
 
 const BAR: f32 = 88.0;
@@ -17,8 +17,9 @@ impl App {
         let look = self.look;
         let is_wide = self.layout() == Layout::Desktop;
         let side = if is_wide { 300.0 } else { 210.0 };
-        let left = row![self.now(side - if is_wide { 44.0 } else { 0.0 }, 56.0)]
+        let left = row![self.now(side - if is_wide { 80.0 } else { 0.0 }, 56.0)]
             .push(is_wide.then(|| self.heart_button()))
+            .push(is_wide.then(|| self.playing_menu()).flatten())
             .align_y(Alignment::Center);
         let middle = column![self.controls(40.0), self.progress()]
             .align_x(Alignment::Center)
@@ -167,7 +168,6 @@ impl App {
         let playback = &room.playback;
         let is_playing = playback.status.is_on();
         let act = |action| Some(Message::Do(room.id.clone(), action));
-        let on = |is_on: bool| if is_on { look.accent_text } else { look.muted };
         let (icon, label, repeat) = match playback.repeat {
             Repeat::Off => (Icon::Repeat, "Repeat", Repeat::All),
             Repeat::All => (Icon::Repeat, "Repeat this song", Repeat::One),
@@ -177,12 +177,12 @@ impl App {
             shuffle: !playback.shuffle,
         };
         row![
-            widget::icon_button(
+            widget::icon_switch(
                 Icon::Shuffle,
                 "Shuffle",
+                playback.shuffle,
                 look,
-                on(playback.shuffle),
-                act(shuffle)
+                Message::Do(room.id.clone(), shuffle)
             ),
             widget::icon_button(
                 Icon::Previous,
@@ -193,12 +193,12 @@ impl App {
             ),
             widget::play_button(is_playing, side, look, Some(Message::PlayPause)),
             widget::icon_button(Icon::Next, "Next", look, look.text, act(Action::Next)),
-            widget::icon_button(
+            widget::icon_switch(
                 icon,
                 label,
+                playback.repeat != Repeat::Off,
                 look,
-                on(playback.repeat != Repeat::Off),
-                act(Action::SetRepeat { repeat })
+                Message::Do(room.id.clone(), Action::SetRepeat { repeat })
             )
         ]
         .spacing(gap::S)
@@ -268,20 +268,21 @@ impl App {
         let names = row![
             column![
                 widget::styled_line(
-                    widget::shorten(title, below - 50.0, 24.0),
+                    widget::shorten(title, below - 90.0, 24.0),
                     24.0,
                     look.text,
                     widget::BOLD
                 ),
                 widget::line(
-                    widget::shorten(artist, below - 50.0, 16.0),
+                    widget::shorten(artist, below - 90.0, 16.0),
                     16.0,
                     look.muted
                 )
             ]
             .spacing(gap::XS)
             .width(Length::Fill),
-            self.heart_button()
+            self.heart_button(),
+            self.playing_menu()
         ]
         .align_y(Alignment::Center);
         let volume = self.output().map(|room| self.volume_control(room));
@@ -308,10 +309,14 @@ impl App {
         .align_y(Alignment::Center);
         let queue = has_queue.then(|| {
             let width = self.size.width * 0.45 - margin - gap::XL;
-            let rows = container(self.queue_rows(width)).padding(Padding::ZERO.right(gap::L));
-            column![widget::heading("Queue", look), widget::scroll(rows, look)]
-                .spacing(gap::M)
-                .width(Length::FillPortion(45))
+            let rows =
+                container(self.queue_rows(BESIDE, width)).padding(Padding::ZERO.right(gap::L));
+            column![
+                widget::heading("Queue", look),
+                widget::scroll_named(BESIDE, rows, look)
+            ]
+            .spacing(gap::M)
+            .width(Length::FillPortion(45))
         });
         let content = row![
             container(player)

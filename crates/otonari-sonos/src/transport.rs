@@ -177,7 +177,8 @@ pub fn parse_duration(text: &str) -> Option<u64> {
         .checked_mul(1000)
 }
 
-fn spotify_uri(uri: &str) -> Option<MediaUri> {
+/// What a queued URI plays from Spotify.
+pub fn spotify_uri(uri: &str) -> Option<MediaUri> {
     uri.strip_prefix("x-sonos-spotify:")?
         .split('?')
         .next()?
