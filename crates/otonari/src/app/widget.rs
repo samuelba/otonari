@@ -18,6 +18,7 @@ use super::style::Look;
 
 pub const CONTROL: f32 = 36.0;
 const GLYPH: f32 = 18.0;
+const PLAY_GLYPH: f32 = 20.0;
 
 pub const REGULAR: Font = Font::with_name("Noto Sans");
 pub const SEMIBOLD: Font = Font {
@@ -181,7 +182,9 @@ pub fn play_button<'a, M: Clone + 'a>(
     } else {
         Icon::PlayFilled
     };
-    let glyph = glyph(icon, side * 0.45, look.on_lamp);
+    // Whole, even sizes keep the gap between the pause bars sharp.
+    let size = ((side / 4.0).round() * 2.0).max(PLAY_GLYPH);
+    let glyph = glyph(icon, size, look.on_lamp);
     let control = button(container(glyph).center(Length::Fill))
         .width(side)
         .height(side)
