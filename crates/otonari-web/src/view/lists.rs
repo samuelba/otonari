@@ -2,11 +2,12 @@
 
 use leptos::prelude::*;
 use leptos_router::components::A;
-use otonari_core::client::{List, Shelf, time};
+use otonari_core::client::{List, Shelf, Subject, time};
 use otonari_core::{Entry, Item, MediaKind, PlayMode};
 
+use super::menu::{MoreButton, right_click};
 use super::sort::{Grip, Sorter};
-use crate::app::{Offer, use_app};
+use crate::app::use_app;
 use crate::icon::{Glyph, Icon};
 use crate::prefs;
 use crate::widget::{Cover, IconButton, Note, PlayButton, Sentinel, Trouble, path};
@@ -41,6 +42,7 @@ pub fn Contents(#[prop(into)] shelf: Signal<Shelf>) -> impl IntoView {
             list.is_some_and(List::can_change)
         })
     });
+    let within = Signal::derive(move || can_sort.get().then(|| shelf.get()));
     let put = move |from, before| app.rearrange(shelf.get_untracked(), from, before);
     let sorter = Sorter::new(can_sort.into(), put);
     let edition = Memo::new(move |_| {
@@ -72,11 +74,12 @@ pub fn Contents(#[prop(into)] shelf: Signal<Shelf>) -> impl IntoView {
                     number=index + 1
                     press=move || app.play_from(&shelf.get_untracked(), index)
                     sorter
+                    within
                 />
             </For>
         </ol>
         <div class="covers">
-            <For each=entries key=|entry| entry.uri.clone() let(entry)>
+            <For each=entries key=|entry| (entry.uri.clone(), entry.title.clone()) let(entry)>
                 <Card entry/>
             </For>
         </div>
@@ -134,6 +137,7 @@ pub fn Track(
     #[prop(optional)] number: Option<usize>,
     press: impl Fn() + 'static,
     #[prop(optional)] sorter: Option<Sorter>,
+    #[prop(optional)] within: Signal<Option<Shelf>>,
 ) -> impl IntoView {
     let app = use_app();
     let place = sorter
@@ -147,26 +151,21 @@ pub fn Track(
             let uri = uri.clone();
             move || app.play(vec![uri.clone()], mode)
         };
-        let offer = Offer {
-            item: item.clone(),
-            uri: uri.clone(),
+        let subject = {
+            let item = item.clone();
+            move || Subject::track(&item, within.get_untracked())
         };
         view! {
             <span class="extras">
                 <IconButton class="wide" icon=Icon::PlayNext label="Play next" press=play(PlayMode::Next)/>
                 <IconButton class="wide" icon=Icon::PlayLast label="Add to the queue" press=play(PlayMode::Last)/>
-                <IconButton
-                    class="touch"
-                    icon=Icon::More
-                    label=format!("More for {}", offer.item.title)
-                    press=move || app.offer.set(Some(offer.clone()))
-                />
+                <MoreButton title=item.title.clone() subject/>
                 {place.map(|(sorter, row)| view! { <Grip sorter row title=item.title.clone()/> })}
             </span>
         }
     });
     let disabled = item.uri.is_none();
-    view! { <Row item number current disabled press place>{extras}</Row> }
+    view! { <Row item number current disabled press place within>{extras}</Row> }
 }
 
 #[component]
@@ -178,8 +177,19 @@ pub fn Row(
     press: impl Fn() + 'static,
     /// The list it can be moved in, and which row of it this is.
     place: Option<(Sorter, usize)>,
+    /// The playlist it can be taken out of.
+    #[prop(optional)]
+    within: Signal<Option<Shelf>>,
     children: Children,
 ) -> impl IntoView {
+    let app = use_app();
+    let menu = {
+        let item = item.clone();
+        move |event: web_sys::MouseEvent| {
+            let subject = Subject::track(&item, within.get_untracked());
+            right_click(app, subject, &event);
+        }
+    };
     let shift = move || place.and_then(|(sorter, row)| sorter.shift(row));
     let is_held = move || place.is_some_and(|(sorter, row)| sorter.is_held(row));
     let sort = move |act: fn(Sorter, &web_sys::PointerEvent)| {
@@ -218,6 +228,7 @@ pub fn Row(
             on:pointerup=sort(Sorter::up)
             on:pointercancel=sort(|sorter, _| sorter.let_go())
             on:dragstart=|event| event.prevent_default()
+            on:contextmenu=menu
             on:click:capture=move |event| {
                 if let Some((sorter, _)) = place {
                     sorter.clicked(&event);
@@ -254,6 +265,7 @@ fn Card(entry: Entry) -> impl IntoView {
     let app = use_app();
     let is_artist = entry.uri.kind() == MediaKind::Artist;
     let href = path(&entry.uri);
+    let entry_title = entry.title.clone();
     let play = (!is_artist).then(|| {
         let uri = entry.uri.clone();
         let press = move || app.play(vec![uri.clone()], PlayMode::Now);
@@ -261,70 +273,23 @@ fn Card(entry: Entry) -> impl IntoView {
     });
     let (title, subtitle) = (entry.title.clone(), entry.subtitle.clone());
     let url = entry.art_url.clone();
+    let subject = {
+        let entry = entry.clone();
+        move || Some(Subject::entry(&entry))
+    };
+    let menu = {
+        let subject = subject.clone();
+        move |event: web_sys::MouseEvent| right_click(app, subject(), &event)
+    };
     view! {
-        <article class="tile" class:artist=is_artist>
+        <article class="tile" class:artist=is_artist on:contextmenu=menu>
             <A href on:click=move |_| prefs::remember(&entry)>
                 <Cover url/>
                 <span class="title">{title}</span>
                 <span class="by">{subtitle}</span>
             </A>
+            <MoreButton title=entry_title subject/>
             {play}
         </article>
-    }
-}
-
-/// What else can be done with a track, for fingers.
-#[component]
-pub fn OfferSheet() -> impl IntoView {
-    let app = use_app();
-    let close = move || app.offer.set(None);
-    let sheet = NodeRef::<leptos::html::Dialog>::new();
-    // As a modal dialog it keeps the focus, listens to Escape and gives the focus back.
-    Effect::new(move |_| {
-        if let Some(sheet) = sheet.get() {
-            let _ = sheet.show_modal();
-        }
-    });
-    let leave = move || {
-        if let Some(sheet) = sheet.get_untracked() {
-            sheet.close();
-        }
-    };
-    move || {
-        let Offer { item, uri } = app.offer.get()?;
-        let name = item.title.clone();
-        let choice = |icon, label, mode| {
-            let uri = uri.clone();
-            let press = move |_| {
-                leave();
-                app.play(vec![uri.clone()], mode);
-            };
-            view! {
-                <button type="button" on:click=press><Glyph icon/>{label}</button>
-            }
-        };
-        Some(view! {
-            <dialog
-                class="sheet"
-                aria-label=name
-                node_ref=sheet
-                on:click=move |_| leave()
-                on:close=move |_| close()
-            >
-                <div>
-                    <div class="about">
-                        <Cover url=item.art_url/>
-                        <span class="names">
-                            <span class="title">{item.title}</span>
-                            <span class="by">{item.artist}</span>
-                        </span>
-                    </div>
-                    {choice(Icon::Play, "Play now", PlayMode::Now)}
-                    {choice(Icon::PlayNext, "Play next", PlayMode::Next)}
-                    {choice(Icon::PlayLast, "Add to the queue", PlayMode::Last)}
-                    <button type="button"><Glyph icon=Icon::Remove/>"Close"</button>
-                </div>
-            </dialog>
-        })
     }
 }

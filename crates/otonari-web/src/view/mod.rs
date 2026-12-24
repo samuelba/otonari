@@ -7,6 +7,7 @@ mod home;
 mod library;
 mod lists;
 mod login;
+mod menu;
 mod people;
 mod player;
 mod queue;
@@ -84,6 +85,10 @@ fn Shell() -> impl IntoView {
     on_cleanup(move || keys.remove());
     let location = use_location().pathname;
     let is_playing = Memo::new(move |_| location.get() == "/playing");
+    Effect::new(move |_| {
+        location.track();
+        app.menu.set(None);
+    });
     view! {
         <div class="shell" class:covered=is_playing>
             <Sidebar/>
@@ -109,7 +114,7 @@ fn Shell() -> impl IntoView {
             <Tabs/>
         </div>
         <Offline/>
-        <lists::OfferSheet/>
+        <menu::MenuSheet/>
     }
 }
 

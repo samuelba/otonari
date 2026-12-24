@@ -1,6 +1,7 @@
 //! What is on the screen, and what happens when something is pressed or reported.
 
 mod library;
+mod menu;
 mod play;
 
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use std::sync::Arc;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use otonari_core::api::Setup;
-use otonari_core::client::{Dials, Followed, Presses, Shelves};
+use otonari_core::client::{Dials, Followed, Menu, Presses, Shelves};
 use otonari_core::{
     Action, Event, Item, MediaUri, Output, OutputId, Profile, ProfileId, Queue, SearchResults,
     State, Status,
@@ -49,13 +50,6 @@ struct Seek {
     position: f64,
 }
 
-/// A track that offers what else can be done with it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Offer {
-    pub item: Item,
-    pub uri: MediaUri,
-}
-
 type Shown = Option<(OutputId, Result<Queue, String>)>;
 type Navigate = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -74,7 +68,9 @@ pub struct App {
     pub search: RwSignal<Search>,
     pub queue: RwSignal<Shown>,
     pub setup: RwSignal<Option<Setup>>,
-    pub offer: RwSignal<Option<Offer>>,
+    pub menu: RwSignal<Option<Menu>>,
+    /// Where the menu was asked for.
+    pub menu_at: RwSignal<(i32, i32)>,
     pub toast: RwSignal<Option<String>>,
     /// The engine's time, for progress bars.
     pub now: RwSignal<u64>,
@@ -84,7 +80,7 @@ pub struct App {
     heart: RwSignal<Option<(ProfileId, MediaUri, bool)>>,
     queue_changes: RwSignal<u32>,
     /// Counts changes of libraries, so that the lists on the screen are opened again.
-    library_changes: RwSignal<u32>,
+    pub library_changes: RwSignal<u32>,
     /// Counts questions, so that a late answer does not replace a newer one.
     queue_asked: StoredValue<u32>,
     toasts: StoredValue<u32>,
@@ -149,7 +145,8 @@ impl App {
             search: RwSignal::default(),
             queue: RwSignal::new(None),
             setup: RwSignal::new(None),
-            offer: RwSignal::new(None),
+            menu: RwSignal::new(None),
+            menu_at: RwSignal::new((0, 0)),
             toast: RwSignal::new(None),
             now: RwSignal::new(0),
             dials: RwSignal::default(),
@@ -192,6 +189,7 @@ impl App {
             self.source.track();
             if before.is_some() {
                 self.search.update(|search| search.results = None);
+                self.menu.set(None);
                 self.look_up();
             }
         });
@@ -354,6 +352,9 @@ impl App {
 
     /// Only keys that nothing else on the page wants.
     pub fn key(self, event: &web_sys::KeyboardEvent) {
+        if self.menu.with_untracked(Option::is_some) {
+            return;
+        }
         let target = event.target().and_then(|target| target.dyn_into().ok());
         let target = target.map(|target: web_sys::HtmlElement| target.tag_name());
         let is_typing = target.as_deref() == Some("INPUT");

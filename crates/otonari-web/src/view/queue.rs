@@ -3,9 +3,11 @@
 use std::num::NonZeroU32;
 
 use leptos::prelude::*;
+use otonari_core::client::Subject;
 use otonari_core::{Action, Item, OutputId, Queue};
 
 use super::lists::Row;
+use super::menu::MoreButton;
 use super::sort::{Grip, Sorter};
 use crate::app::{App, use_app};
 use crate::icon::{Glyph, Icon};
@@ -134,8 +136,11 @@ fn Rows(room: OutputId) -> impl IntoView {
         let extras = (!read_only).then(|| {
             let title = item.title.clone();
             let label = format!("Remove {title}");
+            let song = item.clone();
+            let subject = move || Subject::track(&song, None);
             view! {
                 <span class="extras">
+                    <MoreButton class="wide" title=title.clone() subject/>
                     <IconButton icon=Icon::Remove label press=remove/>
                     <Grip sorter row title/>
                 </span>

@@ -5,6 +5,7 @@ use leptos_router::components::A;
 use otonari_core::client::silence;
 use otonari_core::{Action, Output, OutputId};
 
+use super::menu::PlayingMenu;
 use super::queue::QueueRows;
 use crate::api;
 use crate::app::{App, is_on, use_app};
@@ -48,6 +49,7 @@ pub fn PlayerBar() -> impl IntoView {
                     </span>
                 </A>
                 <HeartButton/>
+                <PlayingMenu/>
             </div>
             <div class="middle"><Controls/><Progress/></div>
             <div class="right"><RoomLink/><Volume/></div>
@@ -167,6 +169,7 @@ pub fn Playing() -> impl IntoView {
                         <p class="by">{artist(app)}</p>
                     </div>
                     <HeartButton/>
+                    <PlayingMenu/>
                 </div>
                 <Progress/>
                 <Controls class="large"/>

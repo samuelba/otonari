@@ -2,16 +2,17 @@
 
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
-use otonari_core::client::Shelf;
+use otonari_core::client::{Shelf, Subject};
 use otonari_core::{Entry, MediaKind, MediaUri, PlayMode};
 
 use super::NotFound;
 use super::lists::Contents;
+use super::menu::MoreButton;
 use super::people::ForViewer;
 use crate::app::{App, use_app};
 use crate::icon::{Glyph, Icon};
 use crate::prefs;
-use crate::widget::{Cover, IconButton, kind_name};
+use crate::widget::{Cover, IconButton, kind_name, name_of};
 
 #[component]
 pub fn Collection() -> impl IntoView {
@@ -35,7 +36,7 @@ pub fn Collection() -> impl IntoView {
     }
 }
 
-/// Its name and cover. After following a link from elsewhere only its tracks tell.
+/// Its name and cover. After following a link from elsewhere only its tracks tell, if at all.
 fn about(app: App, uri: &MediaUri) -> Entry {
     let known = prefs::recall(uri);
     known.unwrap_or_else(|| {
@@ -45,10 +46,9 @@ fn about(app: App, uri: &MediaUri) -> Entry {
             list.tracks.first().cloned()
         });
         let first = first.filter(|_| uri.kind() == MediaKind::Album);
-        let (title, subtitle, art_url) = first.map_or_else(
-            || (kind_name(uri.kind()).to_owned(), String::new(), None),
-            |item| (item.album, item.artist, item.art_url),
-        );
+        let (title, subtitle, art_url) = first
+            .map(|item| (item.album, item.artist, item.art_url))
+            .unwrap_or_default();
         Entry {
             uri: uri.clone(),
             title,
@@ -67,21 +67,32 @@ fn Known(uri: MediaUri) -> impl IntoView {
     let shelf = Shelf::of(&uri);
     let entry = {
         let uri = uri.clone();
-        Memo::new(move |_| about(app, &uri))
+        Memo::new(move |_| {
+            // It may have got another name.
+            app.library_changes.track();
+            about(app, &uri)
+        })
     };
     let play = (!is_artist).then(|| {
         let shelf = shelf.clone();
         let kind = uri.clone();
         let later = move || app.play(vec![kind.clone()], PlayMode::Last);
         view! {
-            <div class="pills">
-                <button type="button" class="primary" on:click=move |_| app.play_all(shelf.clone())>
-                    <Glyph icon=Icon::Play/>"Play"
-                </button>
-                <IconButton icon=Icon::PlayLast label="Add to the queue" press=later/>
-            </div>
+            <button type="button" class="primary" on:click=move |_| app.play_all(shelf.clone())>
+                <Glyph icon=Icon::Play/>"Play"
+            </button>
+            <IconButton icon=Icon::PlayLast label="Add to the queue" press=later/>
         }
     });
+    let name = {
+        let uri = uri.clone();
+        Memo::new(move |_| name_of(&entry.read().title, &uri))
+    };
+    let more = move || {
+        let title = name.get();
+        let subject = move || Some(Subject::entry(&entry.get_untracked()));
+        view! { <MoreButton title subject/> }
+    };
     let back = || {
         if let Ok(history) = window().history() {
             let _ = history.back();
@@ -96,9 +107,9 @@ fn Known(uri: MediaUri) -> impl IntoView {
             />
             <div>
                 <p class="note">{kind_name(uri.kind())}</p>
-                <h1>{move || entry.read().title.clone()}</h1>
+                <h1>{name}</h1>
                 <p class="by">{move || entry.read().subtitle.clone()}</p>
-                {play}
+                <div class="pills">{play}{more}</div>
             </div>
         </div>
         {is_artist.then(|| view! { <h2>"Albums"</h2> })}

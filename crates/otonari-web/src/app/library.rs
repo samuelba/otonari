@@ -5,8 +5,10 @@ use std::num::NonZeroU32;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use otonari_core::api::{Ask, ChangePlaylist, PlaylistVersion, Save};
-use otonari_core::client::Shelf;
-use otonari_core::{Action, Answer, MediaKind, MediaUri, OutputId, ProfileId, Query, Queue};
+use otonari_core::client::{Shelf, Shelves};
+use otonari_core::{
+    Action, Answer, MediaKind, MediaUri, OutputId, PlaylistChange, ProfileId, Query, Queue,
+};
 
 use super::App;
 use crate::api;
@@ -62,12 +64,28 @@ impl App {
 
     /// Puts a track of a playlist in front of another one.
     pub fn rearrange(self, shelf: Shelf, from: usize, before: usize) {
+        self.change(shelf, |shelves, profile, shelf| {
+            shelves.rearrange(profile, shelf, from, before)
+        });
+    }
+
+    pub fn take_out(self, shelf: Shelf, track: &MediaUri) {
+        self.change(shelf, |shelves, profile, shelf| {
+            shelves.remove(profile, shelf, track)
+        });
+    }
+
+    fn change(
+        self,
+        shelf: Shelf,
+        change: impl FnOnce(&mut Shelves, &ProfileId, &Shelf) -> Option<PlaylistChange>,
+    ) {
         let Some(profile) = self.viewer.get_untracked() else {
             return;
         };
         let change = self
             .shelves
-            .try_update(|shelves| shelves.rearrange(&profile, &shelf, from, before));
+            .try_update(|shelves| change(shelves, &profile, &shelf));
         let mut next = change.flatten();
         spawn_local(async move {
             while let Some(change) = next.take() {
@@ -86,8 +104,9 @@ impl App {
                 next = after.flatten();
                 if let Some(error) = error {
                     self.say(error);
-                    self.open(shelf.clone());
                 }
+                // It has to be loaded again after an error, and if something was added meanwhile.
+                self.open(shelf.clone());
             }
         });
     }
@@ -264,7 +283,9 @@ impl App {
         let Some(profile) = self.viewer.get_untracked() else {
             return;
         };
-        self.heart.set(Some((profile.clone(), uri.clone(), saved)));
+        if self.is_shown(&profile, &uri) {
+            self.heart.set(Some((profile.clone(), uri.clone(), saved)));
+        }
         self.shelves
             .update(|shelves| shelves.saved(&profile, &uri, saved));
         self.library_changes.update(|count| *count += 1);
@@ -277,6 +298,10 @@ impl App {
             let done = api::tell("/api/save", &save).await;
             if let Err(error) = self.noted(done) {
                 self.say(error);
+                // The list shows what did not happen.
+                self.shelves
+                    .update(|shelves| shelves.saved(&profile, &uri, true));
+                self.library_changes.update(|count| *count += 1);
                 if self.is_shown(&profile, &uri) {
                     self.heart.set(Some((profile, uri, !saved)));
                 }

@@ -123,10 +123,10 @@ test("a song of a playlist says where it is", async ({ page }) => {
 test("the rest of a list comes while scrolling", async ({ page }) => {
   await household(page);
   await page.goto("/library/liked");
-  await expect(page.getByRole("button", { name: /Song 50/ })).toBeAttached();
-  await expect(page.getByRole("button", { name: /Song 60/ })).not.toBeAttached();
+  await expect(page.getByRole("button", { name: /^\d+ Song 50/ })).toBeAttached();
+  await expect(page.getByRole("button", { name: /^\d+ Song 60/ })).not.toBeAttached();
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
-  await expect(page.getByRole("button", { name: /Song 80/ })).toBeAttached();
+  await expect(page.getByRole("button", { name: /^\d+ Song 80/ })).toBeAttached();
 });
 
 test("a button shows at once what it does, and goes back when that failed", async ({ page }) => {

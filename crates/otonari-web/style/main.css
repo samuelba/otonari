@@ -889,10 +889,6 @@ main,
   .extras .wide {
     display: grid;
   }
-
-  .extras .touch {
-    display: none;
-  }
 }
 
 .covers {
@@ -952,16 +948,25 @@ main,
 }
 
 /* A square as wide as the tile puts the button into the corner of the cover. */
-.tile .play {
+.tile .play,
+.tile .icon {
   position: absolute;
   top: var(--space-s);
-  right: var(--space-s);
   opacity: 0;
 }
 
+.tile .play {
+  right: var(--space-s);
+}
+
+.tile .icon {
+  left: var(--space-s);
+  background: var(--surface-2);
+}
+
 @media (hover: hover) {
-  .tile:hover .play,
-  .tile .play:focus-visible {
+  .tile:hover :is(.play, .icon),
+  .tile :is(.play, .icon):focus-visible {
     opacity: 1;
   }
 }
@@ -969,6 +974,10 @@ main,
 @media (hover: none) {
   .tile .play {
     display: none;
+  }
+
+  .tile .icon {
+    opacity: 1;
   }
 }
 
@@ -978,14 +987,25 @@ main,
   gap: var(--space-s) var(--space-l);
 }
 
-.recent {
+.recent,
+.recent .line {
   display: flex;
-  gap: var(--space-m);
   align-items: center;
   min-width: 0;
-  padding: var(--space-s);
   border-radius: var(--radius-card);
+}
+
+.recent {
+  padding-right: var(--space-xs);
   background: var(--surface-1);
+}
+
+.recent .line {
+  flex: 1;
+  gap: var(--space-m);
+  padding: var(--space-s);
+  outline-offset: -2px;
+  text-align: start;
 }
 
 .recent .cover {
@@ -1541,7 +1561,6 @@ input[type="search"] {
 .sheet {
   position: fixed;
   inset: 0;
-  display: grid;
   width: 100%;
   max-width: none;
   height: 100%;
@@ -1549,21 +1568,31 @@ input[type="search"] {
   padding: 0;
   border: 0;
   color: inherit;
+  background: rgb(0 0 0 / 50%);
+}
+
+.sheet[open] {
+  display: grid;
   align-items: end;
   justify-items: center;
-  background: rgb(0 0 0 / 50%);
+}
+
+.sheet::backdrop {
+  background: none;
 }
 
 .sheet > div {
   display: grid;
   width: min(100%, 480px);
+  max-height: 85dvh;
+  grid-template-rows: auto minmax(0, 1fr);
   padding: var(--space-l) var(--space-l) calc(var(--space-l) + env(safe-area-inset-bottom));
   border-radius: var(--radius-floating) var(--radius-floating) 0 0;
   background: var(--surface-2);
 }
 
 .sheet .about,
-.sheet button {
+.choices button:not(.secondary) {
   display: flex;
   gap: var(--space-m);
   align-items: center;
@@ -1571,7 +1600,84 @@ input[type="search"] {
 }
 
 .sheet .about {
+  min-width: 0;
   padding-bottom: var(--space-m);
+}
+
+.choices {
+  display: grid;
+  align-content: start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.choices button {
+  min-width: 0;
+  outline-offset: -2px;
+  text-align: start;
+}
+
+.choices button:disabled {
+  opacity: 0.5;
+}
+
+.choices .cover {
+  width: 36px;
+}
+
+.ask {
+  display: grid;
+  gap: var(--space-l);
+}
+
+.ask .pills {
+  justify-content: end;
+}
+
+/* Beside the pointer, and moved back where it would leave the window. */
+@media (hover: hover) and (width >= 720px) {
+  .sheet {
+    background: none;
+  }
+
+  .sheet > div {
+    position: absolute;
+    top: var(--y);
+    left: var(--x);
+    width: 288px;
+    max-height: min(480px, 100vh - 16px);
+    padding: var(--space-s);
+    border-radius: var(--radius-card);
+    translate: min(0px, 100vw - var(--x) - 100% - 8px) min(0px, 100vh - var(--y) - 100% - 8px);
+    box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+  }
+
+  .sheet .about {
+    padding: 0 var(--space-s) var(--space-xs);
+  }
+
+  .choices button:not(.secondary) {
+    min-height: 36px;
+    padding: 0 var(--space-s);
+    border-radius: var(--radius-control);
+    font-size: 14px;
+  }
+
+  .choices button:not(.secondary):enabled:hover {
+    background: var(--surface-3);
+  }
+
+  .choices .cover {
+    width: 26px;
+  }
+
+  .choices button.close {
+    display: none;
+  }
+
+  .ask {
+    padding: 0 var(--space-s) var(--space-s);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

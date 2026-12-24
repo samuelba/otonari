@@ -46,6 +46,8 @@ icons! {
     Down => "chevron-down",
     PlayNext => "list-start",
     PlayLast => "list-end",
+    AddTo => "list-plus",
+    Rename => "pencil",
     More => "ellipsis",
     Grip => "grip-vertical",
     Remove => "x",

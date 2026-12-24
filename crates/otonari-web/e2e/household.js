@@ -23,7 +23,13 @@ export const songs = [
   ["A Song with a Name That Is Much Too Long for Any Phone", "Somebody and Everybody Else", "Long Names", 3725],
 ].map(song);
 
-const entry = (kind, n, title, subtitle = "") => ({ uri: uri(kind, n), title, subtitle, art_url: cover(n) });
+const entry = (kind, n, title, subtitle = "") => ({
+  uri: uri(kind, n),
+  title,
+  subtitle,
+  art_url: cover(n),
+  ...(kind === "playlist" && { can_change: subtitle === "Alex", is_own: subtitle === "Alex" }),
+});
 
 export const playlists = [
   entry("playlist", 1, "Sunday Slow", "Alex"),
@@ -160,7 +166,14 @@ export async function household(page, { first = snapshot(), setup = {}, queue = 
     sent.push({ path: url.pathname, body });
     const error = await refuse?.(body);
     if (error) return json({ error }, 502);
-    return url.pathname === "/api/change-playlist" ? json({ version: "second" }) : route.fulfill({ status: 204 });
+    switch (url.pathname) {
+      case "/api/change-playlist":
+        return json({ version: "second" });
+      case "/api/edit-playlists":
+        return json({ playlist: body.edit.playlist ?? uri("playlist", 9) });
+      default:
+        return route.fulfill({ status: 204 });
+    }
   });
   return { sent, tell: (event) => socket.send(JSON.stringify(event)), drop: () => socket.close() };
 }

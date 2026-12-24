@@ -2,10 +2,11 @@
 
 use leptos::prelude::*;
 use leptos_router::components::A;
-use otonari_core::client::{HOME, Shelf};
+use otonari_core::client::{HOME, Shelf, Subject};
 use otonari_core::{Item, PlayMode};
 
 use super::lists::{Single, Strip};
+use super::menu::{MoreButton, right_click};
 use super::people::{ForViewer, Listeners};
 use crate::app::use_app;
 use crate::widget::{Cover, Note, Trouble};
@@ -88,14 +89,19 @@ fn Recent(tracks: Vec<Item>) -> impl IntoView {
         let playing = item.uri.clone();
         let current = Memo::new(move |_| app.playing() == playing);
         let press = move |_| app.play(uri.clone().into_iter().collect(), PlayMode::Now);
+        let subject = StoredValue::new(Subject::track(&item, None));
+        let menu = move |event| right_click(app, subject.get_value(), &event);
         view! {
-            <button type="button" class="recent" class:current=current on:click=press>
-                <Cover url=item.art_url/>
-                <span class="names">
-                    <span class="title">{item.title}</span>
-                    <span class="by">{item.artist}</span>
-                </span>
-            </button>
+            <div class="recent" class:current=current on:contextmenu=menu>
+                <button type="button" class="line" on:click=press>
+                    <Cover url=item.art_url/>
+                    <span class="names">
+                        <span class="title">{item.title.clone()}</span>
+                        <span class="by">{item.artist}</span>
+                    </span>
+                </button>
+                <MoreButton title=item.title subject=move || subject.get_value()/>
+            </div>
         }
     });
     view! { <div class="recents">{tiles.collect_view()}</div> }
