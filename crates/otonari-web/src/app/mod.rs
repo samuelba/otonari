@@ -12,7 +12,7 @@ use otonari_core::api::Setup;
 use otonari_core::client::{Dials, Followed, Menu, Presses, Shelves};
 use otonari_core::{
     Action, Edit, Event, Item, MediaUri, Output, OutputId, Profile, ProfileId, Queue,
-    SearchResults, State, Status,
+    SearchResults, State,
 };
 use wasm_bindgen::JsCast as _;
 
@@ -274,11 +274,7 @@ impl App {
             return;
         }
         let now = self.now_ms();
-        let plays = |room: &Output| room.playback.status == Status::Playing;
-        if self
-            .leader
-            .with_untracked(|room| room.as_ref().is_some_and(plays))
-        {
+        if self.state.with_untracked(State::is_playing) {
             self.now.set(now);
         }
         if !self.dials.with_untracked(Dials::is_empty) {

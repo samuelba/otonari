@@ -12,7 +12,7 @@ use crate::api;
 use crate::app::{App, is_on, use_app};
 use crate::icon::{Glyph, Icon};
 use crate::widget::{
-    Controls, Cover, HeartButton, IconButton, PlayButton, Progress, VolumeControl,
+    Controls, Cover, HeartButton, IconButton, PlayButton, Progress, VolumeControl, share_in,
 };
 
 fn art(app: App) -> Signal<Option<String>> {
@@ -101,7 +101,12 @@ pub fn MiniPlayer() -> impl IntoView {
                     <span class="by">{by}</span>
                 </span>
             </A>
-            <PlayButton on class="small" press=move || app.play_pause()/>
+            <PlayButton
+                on
+                share=share_in(app, app.leader.into())
+                class="small"
+                press=move || app.play_pause()
+            />
             <IconButton icon=Icon::Next label="Next" press=move || app.act(Action::Next)/>
         }
         .into_any()

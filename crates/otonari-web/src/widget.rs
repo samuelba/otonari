@@ -8,7 +8,7 @@ use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::Closure;
 
 use crate::api;
-use crate::app::{is_on, press, use_app};
+use crate::app::{App, is_on, press, use_app};
 use crate::icon::{Glyph, Icon};
 
 /// A round button that is only an icon.
@@ -37,9 +37,11 @@ pub fn IconButton(
     }
 }
 
+/// With `share` it is the button of a room, inside a ring that shows how much of the track is over.
 #[component]
 pub fn PlayButton(
     #[prop(into)] on: Signal<bool>,
+    #[prop(into, optional)] share: Option<Signal<Option<f64>>>,
     #[prop(optional)] class: &'static str,
     #[prop(into, default = Signal::stored(false))] disabled: Signal<bool>,
     press: impl Fn() + 'static,
@@ -56,6 +58,7 @@ pub fn PlayButton(
         <button
             type="button"
             class=format!("play {class}")
+            class:ringed=share.is_some()
             aria-label=label
             title=label
             disabled=disabled
@@ -65,8 +68,47 @@ pub fn PlayButton(
                 press();
             }
         >
+            {share.map(|share| view! { <Ring share/> })}
             <Glyph icon/>
         </button>
+    }
+}
+
+#[component]
+fn Ring(share: Signal<Option<f64>>) -> impl IntoView {
+    // In steps too small to see, so that the page changes only when the ring does.
+    let share = Memo::new(move |_| share.get().map(|share| (share * 1000.0).round() / 1000.0));
+    let is_known = Memo::new(move |_| share.read().is_some());
+    let dashes = move || format!("{} 2", share.get().unwrap_or_default());
+    let is_new = move || share.get().unwrap_or_default() <= 0.0;
+    move || {
+        is_known.get().then(|| {
+            view! {
+                <svg class="ring" aria-hidden="true">
+                    <circle cx="50%" cy="50%"/>
+                    <circle
+                        class="over"
+                        class:new=is_new
+                        cx="50%"
+                        cy="50%"
+                        pathLength="1"
+                        stroke-dasharray=dashes
+                    />
+                </svg>
+            }
+        })
+    }
+}
+
+/// Moves while a room plays. Does not follow the sound, which plays elsewhere.
+#[component]
+pub fn Bars() -> impl IntoView {
+    let app = use_app();
+    let is_still = Memo::new(move |_| app.prefs.with(|prefs| prefs.still_bars));
+    view! {
+        <span class="bars" class:still=is_still aria-hidden="true">
+            <i></i><i></i><i></i><i></i>
+        </span>
     }
 }
 
@@ -316,6 +358,11 @@ pub fn VolumeControl(#[prop(into)] room: Signal<Option<Output>>) -> impl IntoVie
     }
 }
 
+/// How much of the track in `room` is over, for its [`PlayButton`].
+pub fn share_in(app: App, room: Signal<Option<Output>>) -> Signal<Option<f64>> {
+    Signal::derive(move || room.with(|room| app.share(room.as_ref()?)))
+}
+
 /// Shuffle, back, play, on and repeat for the player's room.
 #[component]
 pub fn Controls(#[prop(optional)] class: &'static str) -> impl IntoView {
@@ -324,6 +371,7 @@ pub fn Controls(#[prop(optional)] class: &'static str) -> impl IntoView {
         Memo::new(move |_| app.leader.with(|room| room.as_ref().is_some_and(read)))
     };
     let on = playback(is_on);
+    let share = share_in(app, app.leader.into());
     let shuffle = playback(|room| room.playback.shuffle);
     let repeat = Memo::new(move |_| {
         app.leader.with(|room| {
@@ -358,7 +406,7 @@ pub fn Controls(#[prop(optional)] class: &'static str) -> impl IntoView {
                 press=move || app.act(Action::SetShuffle { shuffle: !shuffle.get_untracked() })
             />
             <IconButton icon=Icon::Previous label="Previous" press=move || app.act(Action::Previous)/>
-            <PlayButton on press=move || app.play_pause()/>
+            <PlayButton on share press=move || app.play_pause()/>
             <IconButton icon=Icon::Next label="Next" press=move || app.act(Action::Next)/>
             <IconButton
                 icon=repeat_icon
@@ -444,7 +492,7 @@ pub fn RoomPlayButton(#[prop(into)] room: Signal<Option<Output>>) -> impl IntoVi
             app.execute(room.id, action);
         }
     };
-    view! { <PlayButton on class="small" press/> }
+    view! { <PlayButton on share=share_in(app, room) class="small" press/> }
 }
 
 /// Calls `seen` once this comes close to the screen.

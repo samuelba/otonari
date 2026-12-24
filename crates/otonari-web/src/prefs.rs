@@ -20,6 +20,8 @@ pub enum Appearance {
 #[serde(default)]
 pub struct Prefs {
     pub appearance: Appearance,
+    /// The bars of a room that plays do not move.
+    pub still_bars: bool,
     /// Whose library is shown.
     pub viewer: Option<ProfileId>,
     /// Where music plays.

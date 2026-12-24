@@ -54,8 +54,14 @@ impl App {
         let is_playing = room.playback.status.is_on();
         let next = Message::Do(room.id.clone(), Action::Next);
         let content = row![
-            container(self.now(self.size.width - 140.0, 44.0)).width(Length::Fill),
-            widget::play_button(is_playing, 38.0, look, Some(Message::PlayPause)),
+            container(self.now(self.size.width - 146.0, 44.0)).width(Length::Fill),
+            widget::room_play_button(
+                is_playing,
+                self.share(room),
+                36.0,
+                look,
+                Some(Message::PlayPause)
+            ),
             widget::icon_button(Icon::Next, "Next", look, look.text, Some(next))
         ]
         .spacing(gap::S)
@@ -163,7 +169,7 @@ impl App {
     fn controls(&self, side: f32) -> View<'_> {
         let look = self.look;
         let Some(room) = self.leader() else {
-            return widget::play_button(false, side, look, None);
+            return widget::room_play_button(false, None, side, look, None);
         };
         let playback = &room.playback;
         let is_playing = playback.status.is_on();
@@ -191,7 +197,13 @@ impl App {
                 look.text,
                 act(Action::Previous)
             ),
-            widget::play_button(is_playing, side, look, Some(Message::PlayPause)),
+            widget::room_play_button(
+                is_playing,
+                self.share(room),
+                side,
+                look,
+                Some(Message::PlayPause)
+            ),
             widget::icon_button(Icon::Next, "Next", look, look.text, act(Action::Next)),
             widget::icon_switch(
                 icon,
@@ -258,7 +270,7 @@ impl App {
             self.size.width - 2.0 * margin
         };
         let side = column_width
-            .min(self.size.height - 350.0)
+            .min(self.size.height - 358.0)
             .clamp(120.0, 560.0);
         let picture = picture.map(|picture| picture.handle.clone());
         let (title, artist) = self.item().map_or(("Nothing plays", ""), |item| {

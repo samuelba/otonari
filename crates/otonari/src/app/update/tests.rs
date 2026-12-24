@@ -236,6 +236,29 @@ fn a_jump_belongs_to_its_track() {
 }
 
 #[test]
+fn the_ring_of_a_room_follows_a_jump_in_it() {
+    let mut app = app();
+    let share = |app: &App, id: &str| app.share(&app.state.outputs()[&room(id)]);
+    let (living, nursery) = (share(&app, "RINCON_1"), share(&app, "RINCON_3"));
+    assert!((living.unwrap() - 63.0 / 157.0).abs() < 0.001);
+    assert_eq!(nursery, Some(0.0));
+    let _ = app.update(Message::Seeking(78_500.0));
+    assert!((share(&app, "RINCON_1").unwrap() - 0.5).abs() < 0.001);
+    assert_eq!(share(&app, "RINCON_3"), nursery);
+    assert_eq!(share(&app, "RINCON_4"), None, "nothing plays there");
+}
+
+#[test]
+fn bars_move_until_somebody_turns_that_off() {
+    let mut app = app();
+    assert!(!app.prefs.still_bars);
+    let _ = app.update(Message::Set(Setting::MovingBars(false)));
+    assert!(app.prefs.still_bars);
+    let _ = app.update(Message::Set(Setting::MovingBars(true)));
+    assert!(!app.prefs.still_bars);
+}
+
+#[test]
 fn another_login_shows_another_library() {
     let mut app = app();
     assert!(app.shelf(&Shelf::Liked).is_some());

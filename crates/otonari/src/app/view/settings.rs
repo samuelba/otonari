@@ -18,6 +18,7 @@ pub(super) const DAY: u64 = 24 * 60 * 60;
 /// Spotify ends every login after half a year. This leaves time to notice.
 pub(super) const SOON: u64 = 14;
 const NARROW: f32 = 640.0;
+const MOVING_BARS: &str = "Moving bars while a room plays";
 
 const fn set(setting: Setting) -> Message {
     Message::Set(setting)
@@ -447,7 +448,10 @@ impl App {
             .spacing(gap::S)
             .wrap()
             .vertical_spacing(gap::S);
-        self.section_card("Appearance", None, pills)
+        let bars = widget::switch(MOVING_BARS, !self.prefs.still_bars, self.look, |on| {
+            set(Setting::MovingBars(on))
+        });
+        self.section_card("Appearance", None, column![pills, bars].spacing(gap::L))
     }
 
     fn about(&self) -> View<'_> {

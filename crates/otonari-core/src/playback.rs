@@ -98,6 +98,14 @@ impl Playback {
             None => position,
         }
     }
+
+    /// How much of the track is over at `position_ms`, from 0 to 1. `None` when nobody knows how
+    /// long it is, such as for a radio station.
+    #[allow(clippy::cast_precision_loss)] // a track has at most a few hours
+    pub fn share_of(&self, position_ms: u64) -> Option<f64> {
+        let duration = self.item.as_ref()?.duration_ms.filter(|all| *all > 0)?;
+        Some((position_ms as f64 / duration as f64).min(1.0))
+    }
 }
 
 #[cfg(test)]
@@ -132,5 +140,19 @@ mod tests {
     fn stays_within_the_track() {
         assert_eq!(playback(Status::Playing).position_at(900_000), 10_000);
         assert_eq!(playback(Status::Playing).position_at(0), 1_000);
+    }
+
+    #[test]
+    fn a_share_needs_a_duration() {
+        let mut playback = playback(Status::Playing);
+        assert_eq!(playback.share_of(0), Some(0.0));
+        assert_eq!(playback.share_of(2_500), Some(0.25));
+        assert_eq!(playback.share_of(10_000), Some(1.0));
+        assert_eq!(playback.share_of(90_000), Some(1.0));
+        for unknown in [Some(0), None] {
+            playback.item.as_mut().unwrap().duration_ms = unknown;
+            assert_eq!(playback.share_of(2_500), None);
+        }
+        assert_eq!(Playback::default().share_of(2_500), None);
     }
 }

@@ -182,3 +182,84 @@ test("a sheet keeps the focus and gives it back", async ({ browser }) => {
   await expect(more).toBeFocused();
   await context.close();
 });
+
+const panel = (page, room) => page.locator(".panel .window").filter({ has: page.getByRole("button", { name: room }) });
+const over = async (ring) => Number((await ring.locator(".over").getAttribute("stroke-dasharray")).split(" ")[0]);
+
+test("a ring moves on in every room that plays, also when another one is chosen", async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  await page.addInitScript((output) => localStorage.setItem("otonari", JSON.stringify({ output })), STUDY);
+  const { tell } = await open(page);
+  const { playback } = snapshot().outputs[2];
+  tell({ event: "playback_changed", output: "sonos:RINCON_3", playback: { ...playback, position_ms: 78_000 } });
+  const living = panel(page, "Living Room").locator(".ring");
+  const nursery = panel(page, "Kids' Bedroom").locator(".ring");
+  await expect.poll(() => over(nursery)).toBeCloseTo(0.5, 2);
+  const before = await over(living);
+  expect(before).toBeGreaterThan(0.29);
+  expect(before).toBeLessThan(0.35);
+  await expect.poll(() => over(living)).toBeGreaterThan(before);
+  expect(await over(nursery)).toBeCloseTo(0.5, 2);
+  await expect(page.locator(".bar .ring")).toHaveCount(0);
+});
+
+test("a ring follows a jump, and is gone when nobody knows how long a song is", async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  const { tell } = await open(page);
+  const rings = [page.locator(".bar .ring"), panel(page, "Living Room").locator(".ring")];
+  const box = await page.locator(".bar").getByRole("slider", { name: "Position" }).boundingBox();
+  await page.mouse.move(box.x + box.width * 0.75, box.y + box.height / 2);
+  await page.mouse.down();
+  for (const ring of rings) await expect.poll(() => over(ring)).toBeCloseTo(0.75, 1);
+  await page.mouse.up();
+  const { playback } = snapshot().outputs[0];
+  const radio = { ...playback, item: { ...songs[0], duration_ms: null } };
+  tell({ event: "playback_changed", output: LIVING_ROOM, playback: radio });
+  for (const ring of rings) await expect(ring).toHaveCount(0);
+});
+
+test("a finger may hit the ring instead of the button", async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  const { sent, tell } = await open(page);
+  const living = panel(page, "Living Room");
+  const { playback } = snapshot().outputs[0];
+  for (const duration_ms of [songs[0].duration_ms, null]) {
+    tell({ event: "playback_changed", output: LIVING_ROOM, playback: { ...playback, item: { ...songs[0], duration_ms } } });
+    await expect(living.locator(".ring")).toHaveCount(duration_ms ? 1 : 0);
+    const box = await living.getByRole("button", { name: "Pause" }).boundingBox();
+    sent.length = 0;
+    await page.mouse.click(box.x - 1, box.y + box.height / 2);
+    await expect.poll(() => sent.map(({ body }) => body?.action?.type)).toContain("pause");
+  }
+  await expect(living.locator(".choose")).toHaveAttribute("aria-pressed", "false");
+});
+
+test("bars move only where something plays, and not for somebody who wants less motion", async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  await open(page);
+  await expect(page.locator(".panel .bars")).toHaveCount(1);
+  const bars = panel(page, "Living Room").locator(".bars i");
+  await expect(bars).toHaveCount(4);
+  const moving = () => bars.evaluateAll((all) => all.filter((bar) => bar.getAnimations().length > 0).length);
+  expect(await moving()).toBe(4);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(moving).toBe(0);
+});
+
+test("bars stand still for whoever turns them off, also after a reload", async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  await open(page);
+  const bars = panel(page, "Living Room").locator(".bars i");
+  const moving = () => bars.evaluateAll((all) => all.filter((bar) => bar.getAnimations().length > 0).length);
+  await settings(page);
+  const moves = page.getByRole("switch", { name: "Moving bars while a room plays" });
+  await expect(moves).toBeChecked();
+  await moves.click();
+  await expect.poll(moving).toBe(0);
+  await page.reload();
+  await expect(moves).not.toBeChecked();
+  await expect(bars).toHaveCount(4);
+  expect(await moving()).toBe(0);
+  await moves.click();
+  await expect.poll(moving).toBe(4);
+});

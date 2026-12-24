@@ -49,6 +49,8 @@ pub enum Setting {
     /// Whether AI agents get in.
     Agent(bool),
     Appearance(Appearance),
+    /// Whether the bars of a room that plays move.
+    MovingBars(bool),
     /// Leaves the first-start screen.
     Finish,
 }
@@ -180,17 +182,24 @@ impl App {
                 self.wear(appearance);
                 Ok(())
             }
-            Setting::Finish => {
-                self.setup.open = false;
-                self.prefs.welcomed = true;
+            Setting::MovingBars(on) => {
+                self.prefs.still_bars = !on;
                 self.remember();
-                return self.go(Page::Home);
+                Ok(())
             }
+            Setting::Finish => return self.finish(),
         };
         if let Err(error) = changed {
             self.say(error);
         }
         Task::none()
+    }
+
+    fn finish(&mut self) -> Task<Message> {
+        self.setup.open = false;
+        self.prefs.welcomed = true;
+        self.remember();
+        self.go(Page::Home)
     }
 
     fn wear(&mut self, appearance: Appearance) {

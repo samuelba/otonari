@@ -3,6 +3,7 @@
 mod art;
 mod icon;
 mod menu;
+mod playing;
 mod pointed;
 mod prefs;
 mod settings;
@@ -334,11 +335,7 @@ impl App {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let moving = self.toast.is_some()
-            || !self.dials.is_empty()
-            || self
-                .leader()
-                .is_some_and(|room| room.playback.status == Status::Playing);
+        let moving = self.toast.is_some() || !self.dials.is_empty() || self.state.is_playing();
         Subscription::batch([
             Subscription::run(appearance::changes).map(Message::System),
             keyboard::listen().map(Message::Key),
@@ -390,6 +387,16 @@ impl App {
         let track = leader.playback.item.as_ref();
         let track = track.and_then(|item| item.uri.as_ref());
         (seek.room == leader.id && seek.track.as_ref() == track).then_some(seek.position)
+    }
+
+    /// How much of the track in `room` is over, or would be where the pointer wants to go.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // positions in a track
+    fn share(&self, room: &Output) -> Option<f32> {
+        let is_shown = self.leader().is_some_and(|leader| leader.id == room.id);
+        let sought = self.sought().filter(|_| is_shown);
+        let position = sought.map(|position| position.max(0.0) as u64);
+        let position = position.unwrap_or_else(|| room.playback.position_at(now_ms()));
+        room.playback.share_of(position).map(|share| share as f32)
     }
 
     /// The room that decides what is heard at [`output`](Self::output).
