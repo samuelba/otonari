@@ -40,10 +40,26 @@ pub struct Room {
     pub track: String,
     /// Where the music comes from.
     pub source: String,
+    /// The position in the queue, counted from 0.
+    pub current: usize,
+    pub mode: String,
+    /// How long it still tells the old state after it was told to play or to change its mode, and
+    /// since when.
+    pub lag: Option<Duration>,
+    pub changed: Option<Instant>,
     /// What it is slow at, and how slow.
     pub slow: Option<(&'static str, Duration)>,
+    /// What it answers late although it is done, and how late.
+    pub late: Option<(&'static str, Duration)>,
     /// The leader, and when the other speakers know about it.
     pub follows: Option<(&'static str, Instant)>,
+}
+
+impl Room {
+    fn lags(&self) -> bool {
+        let lag = self.lag.zip(self.changed);
+        lag.is_some_and(|(lag, changed)| changed.elapsed() < lag)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -77,6 +93,8 @@ pub struct World {
     /// Whether Sonos refuses playlists.
     pub private_lists: bool,
     pub subscribed: usize,
+    /// Which room tells whom about its music.
+    pub listeners: Vec<(&'static str, String)>,
     pub cancelled: usize,
 }
 
@@ -122,8 +140,22 @@ fn favorites() -> String {
     format!("<DIDL-Lite>{}</DIDL-Lite>", items.concat())
 }
 
+async fn sonos(state: State<(&'static str, Shared)>, request: Request<Body>) -> Response<Body> {
+    let late = {
+        let (id, world) = &state.0;
+        world.lock().unwrap().rooms[id].late
+    };
+    let action = request.headers().get("SOAPACTION").cloned();
+    let answer = answer(state, request).await;
+    let is_late = |late: &str| action.is_some_and(|action| action.to_str().unwrap().contains(late));
+    if let Some((_, delay)) = late.filter(|(late, _)| is_late(late)) {
+        tokio::time::sleep(delay).await;
+    }
+    answer
+}
+
 #[allow(clippy::too_many_lines)]
-async fn sonos(
+async fn answer(
     State((id, world)): State<(&'static str, Shared)>,
     request: Request,
 ) -> Response<Body> {
@@ -139,7 +171,13 @@ async fn sonos(
     let (parts, body) = request.into_parts();
     match parts.method.as_str() {
         "SUBSCRIBE" => {
-            world.lock().unwrap().subscribed += 1;
+            let mut world = world.lock().unwrap();
+            world.subscribed += 1;
+            if parts.uri.path().contains("AVTransport") {
+                let callback = parts.headers["CALLBACK"].to_str().unwrap();
+                let callback = callback.trim_matches(['<', '>']).to_owned();
+                world.listeners.push((id, callback));
+            }
             let answer = Response::builder().header("SID", "uuid:1");
             return answer.body(Body::empty()).unwrap();
         }
@@ -175,10 +213,17 @@ async fn sonos(
     let room = world.rooms.get_mut(id).unwrap();
     let answer = match action {
         "GetTransportInfo" => {
-            let state = if room.playing { "PLAYING" } else { "STOPPED" };
+            let state = match room.playing {
+                true if room.lags() => "TRANSITIONING",
+                true => "PLAYING",
+                false => "STOPPED",
+            };
             format!("<CurrentTransportState>{state}</CurrentTransportState>")
         }
-        "GetTransportSettings" => "<PlayMode>NORMAL</PlayMode>".into(),
+        "GetTransportSettings" if room.mode.is_empty() || room.lags() => {
+            "<PlayMode>NORMAL</PlayMode>".into()
+        }
+        "GetTransportSettings" => format!("<PlayMode>{}</PlayMode>", room.mode),
         "GetMediaInfo" => format!("<CurrentURI>{}</CurrentURI>", room.source),
         "GetPositionInfo" if room.source.starts_with("x-rincon-mp3radio") => {
             "<Track>1</Track>".into()
@@ -186,10 +231,17 @@ async fn sonos(
         "GetPositionInfo" => {
             let uri = room
                 .queue
-                .first()
+                .get(room.current)
                 .map(|uri| escape(uri))
                 .unwrap_or_default();
-            format!("<Track>1</Track><TrackURI>{uri}</TrackURI><RelTime>0:00:01</RelTime>")
+            let track = room.current + 1;
+            let song = "<DIDL-Lite><item><title>Track</title></item></DIDL-Lite>";
+            let song = if uri.is_empty() { "" } else { song };
+            format!(
+                "<Track>{track}</Track><TrackURI>{uri}</TrackURI><RelTime>0:00:01</RelTime>\
+                 <TrackMetaData>{}</TrackMetaData>",
+                escape(song)
+            )
         }
         "GetVolume" => format!("<CurrentVolume>{}</CurrentVolume>", room.volume),
         "GetMute" => "<CurrentMute>0</CurrentMute>".into(),
@@ -272,10 +324,32 @@ async fn sonos(
         }
         "Seek" => {
             argument("Target").clone_into(&mut room.track);
+            room.current = room
+                .track
+                .parse()
+                .map_or(room.current, |track: usize| track - 1);
+            String::new()
+        }
+        "Next" if room.current + 1 >= room.queue.len() => {
+            let reason = "<Envelope><Body><Fault><detail><UPnPError><errorCode>711</errorCode>\
+                          </UPnPError></detail></Fault></Body></Envelope>";
+            let answer = Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR);
+            return answer.body(Body::from(reason)).unwrap();
+        }
+        "Next" => {
+            room.current += 1;
+            line = Some("Next".into());
+            String::new()
+        }
+        "SetPlayMode" => {
+            argument("NewPlayMode").clone_into(&mut room.mode);
+            room.changed = Some(Instant::now());
+            line = Some(action.to_owned());
             String::new()
         }
         "Play" => {
             room.playing = true;
+            room.changed = Some(Instant::now());
             let account = room.queue.first().and_then(|uri| known(uri));
             line = Some(format!("plays from {}", account.unwrap_or_default()));
             String::new()
@@ -296,10 +370,29 @@ async fn sonos(
             line = Some(format!("volume {}", room.volume));
             String::new()
         }
-        _ => {
-            if action == "BecomeCoordinatorOfStandaloneGroup" {
-                room.follows = None;
+        "BecomeCoordinatorOfStandaloneGroup" => {
+            room.follows = None;
+            line = Some(action.to_owned());
+            // The first of the others goes on with a copy of the queue.
+            let music = (room.queue.clone(), room.current, room.source.clone());
+            let was_playing = room.playing;
+            let follows = |other: &Room| other.follows.is_some_and(|(leader, _)| leader == id);
+            let heir = ids.into_iter().find(|other| follows(&world.rooms[other]));
+            if let Some(heir) = heir {
+                world.rooms.get_mut(id).unwrap().playing = false;
+                for other in world.rooms.values_mut().filter(|other| follows(other)) {
+                    other.follows = Some((heir, Instant::now()));
+                }
+                let heir = world.rooms.get_mut(heir).unwrap();
+                heir.follows = None;
+                (heir.queue, heir.current, heir.source) = music;
+                heir.playing = was_playing;
+                heir.version += 100;
             }
+            let heir = heir.unwrap_or_default();
+            format!("<DelegatedGroupCoordinatorID>{heir}</DelegatedGroupCoordinatorID>")
+        }
+        _ => {
             line = Some(action.to_owned());
             String::new()
         }
@@ -596,6 +689,22 @@ impl Home {
             .get_mut(room)
             .unwrap()
             .volume = volume;
+    }
+
+    /// Has `room` say that Spotify did not let it play `title`.
+    pub async fn refuse(&self, room: &str, title: &str) {
+        let listener = {
+            let world = self.world.lock().unwrap();
+            let mut listeners = world.listeners.iter().rev();
+            listeners.find(|(id, _)| *id == room).unwrap().1.clone()
+        };
+        let change = format!(
+            r#"<Event><TransportStatus val="ERROR_ACCESS_DENIED"/>
+               <TransportErrorDescription val="4,2311,{title},Spotify,x-sonos-spotify:1,,0"/></Event>"#
+        );
+        let body = format!("<e><LastChange>{}</LastChange></e>", escape(&change));
+        let notify = reqwest::Client::new().request("NOTIFY".parse().unwrap(), listener);
+        notify.body(body).send().await.unwrap();
     }
 
     pub async fn phone(&self, present: bool) {

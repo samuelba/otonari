@@ -8,7 +8,7 @@ mod shelf;
 
 pub use dial::Dials;
 pub use pressed::{Presses, foresee, outcome};
-pub use room::{Followed, Place, stalled};
+pub use room::{Followed, Place, explain, hint, silence};
 pub use shelf::{HOME, List, Shelf, Shelves};
 
 /// Enough to listen to for most of a day.

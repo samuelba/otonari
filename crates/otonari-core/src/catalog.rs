@@ -33,6 +33,20 @@ pub struct Queue {
     /// Whether other apps may only look at it.
     #[serde(default)]
     pub read_only: bool,
+    /// How many more are being added, one after the other.
+    #[serde(default)]
+    pub coming: usize,
+}
+
+impl Queue {
+    /// How many songs are still missing, as a sentence to show.
+    pub fn on_their_way(&self) -> Option<String> {
+        match self.coming {
+            0 => None,
+            1 => Some("1 more is being added.".into()),
+            many => Some(format!("{many} more are being added.")),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

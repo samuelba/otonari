@@ -383,6 +383,7 @@ impl App {
             let extras = extras.into_iter().collect();
             Some(self.track_with(track, extras, width))
         });
-        Column::with_children(rows).into()
+        let coming = queue.on_their_way().map(|text| widget::note(text, look));
+        Column::with_children(rows.chain(coming)).into()
     }
 }

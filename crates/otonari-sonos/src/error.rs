@@ -18,6 +18,10 @@ pub enum SpeakerError {
     QueueChanged,
     #[error("this song is not in the list any more")]
     NotInList,
+    #[error("the queue has no more songs in this direction")]
+    EndOfQueue,
+    #[error("Sonos cannot get {0} from Spotify")]
+    NotOnSpotify(String),
 }
 
 impl From<ParseError> for SpeakerError {

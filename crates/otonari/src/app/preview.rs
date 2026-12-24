@@ -112,6 +112,7 @@ fn household() -> Event {
         measured_at_ms: u64::MAX,
         shuffle: true,
         repeat: Repeat::Off,
+        trouble: None,
     };
     let mut kitchen = room("RINCON_2", "Kitchen", 24);
     kitchen.follows = Some(living.id.clone());
@@ -223,6 +224,7 @@ pub fn demo(scheme: Scheme, size: Size) -> App {
         current: Some(1),
         version: 7,
         read_only: false,
+        coming: 0,
     };
     app.queue = Some(("sonos:RINCON_1".parse().unwrap(), Ok(queue)));
     app.heart = Some((alex, uri("track", 1), true));

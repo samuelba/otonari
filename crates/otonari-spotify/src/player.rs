@@ -96,6 +96,7 @@ impl Spotify {
                 "context" => Repeat::All,
                 _ => Repeat::Off,
             },
+            trouble: None,
         };
         Ok(current
             .device

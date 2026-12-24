@@ -5,7 +5,7 @@ use std::num::NonZeroU16;
 use iced::mouse::Interaction;
 use iced::widget::{Column, Row, column, container, mouse_area, row, space};
 use iced::{Alignment, Length};
-use otonari_core::client::stalled;
+use otonari_core::client::hint;
 use otonari_core::{Action, Output, OutputId, Status};
 use otonari_design::space as gap;
 
@@ -162,7 +162,7 @@ impl App {
         ]
         .spacing(gap::M)
         .align_y(Alignment::Center);
-        let hint = stalled(room).map(|text| widget::note(text, look));
+        let hint = hint(room).map(|text| widget::note(text, look));
         column![heard, hint].spacing(gap::S).into()
     }
 

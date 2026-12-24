@@ -2,7 +2,7 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use otonari_core::client::{stalled, time};
+use otonari_core::client::{silence, time};
 use otonari_core::{Action, MediaKind, Output, OutputId, Repeat};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::Closure;
@@ -369,7 +369,7 @@ pub fn Progress() -> impl IntoView {
             .with(|item| item.as_ref()?.duration_ms)
             .filter(|duration| *duration > 0)
     });
-    let hint = Memo::new(move |_| app.leader.with(|room| room.as_ref().and_then(stalled)));
+    let hint = Memo::new(move |_| app.leader.with(|room| room.as_ref().and_then(silence)));
     // Another track gets another slider: what was held belongs to the one before.
     let track = Memo::new(move |_| (app.playing(), duration.get()));
     #[allow(

@@ -2,7 +2,7 @@
 
 use iced::widget::{button, column, container, row, slider, space};
 use iced::{Alignment, Color, Length, Padding};
-use otonari_core::client::{stalled, time};
+use otonari_core::client::{silence, time};
 use otonari_core::{Action, MediaKind, OutputId, Repeat};
 use otonari_design::{radius, space as gap};
 
@@ -74,7 +74,7 @@ impl App {
             Some(item) => {
                 let picture = self.covers.get(item.art_url.as_ref(), art::Size::Row);
                 let picture = picture.map(|picture| picture.handle.clone());
-                let hint = self.leader().and_then(stalled);
+                let hint = self.leader().and_then(silence);
                 let by = if self.layout() != Layout::Phone {
                     item.artist.clone()
                 } else if let Some(hint) = hint {
@@ -221,7 +221,7 @@ impl App {
         let Some((playback, duration)) = playback.zip(duration) else {
             return space().height(20).into();
         };
-        if let Some(text) = self.leader().and_then(stalled) {
+        if let Some(text) = self.leader().and_then(silence) {
             return widget::note(text, look);
         }
         let known = playback.position_at(now_ms()) as f32;

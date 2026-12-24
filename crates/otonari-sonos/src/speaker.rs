@@ -30,16 +30,17 @@ pub use queue::{Music, Rest};
 
 pub const PORT: u16 = 1400;
 const TIMEOUT: Duration = Duration::from_secs(5);
-/// An older speaker answers only once it has found the music.
+/// An older speaker answers only once it has found the music, or handed it over to another room.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 /// How much of a queue to read at once.
 const PAGE: u32 = 200;
 /// Where a room plays its queue from, followed by its ID.
 const QUEUE: &str = "x-rincon-queue:";
-/// A minute less than a day, in minutes.
-const LONGEST_SLEEP: u16 = 24 * 60 - 1;
+const LEAVE: &str = "BecomeCoordinatorOfStandaloneGroup";
 /// The answer to a pause when nothing plays.
 const NOT_PLAYING: u16 = 701;
+/// The answer to a skip past either end of the queue.
+const NO_SUCH_TRACK: u16 = 711;
 
 type Answer = BTreeMap<String, String>;
 
@@ -91,11 +92,20 @@ impl Speaker {
     }
 
     pub async fn next(&self) -> Result<(), SpeakerError> {
-        self.transport("Next", &[]).await.map(drop)
+        self.skip("Next").await
     }
 
     pub async fn previous(&self) -> Result<(), SpeakerError> {
-        self.transport("Previous", &[]).await.map(drop)
+        self.skip("Previous").await
+    }
+
+    async fn skip(&self, action: &str) -> Result<(), SpeakerError> {
+        match self.transport(action, &[]).await {
+            Err(SpeakerError::Soap(SoapError::Refused(NO_SUCH_TRACK))) => {
+                Err(SpeakerError::EndOfQueue)
+            }
+            done => done.map(drop),
+        }
     }
 
     pub async fn seek(&self, position_ms: u64) -> Result<(), SpeakerError> {
@@ -135,7 +145,6 @@ impl Speaker {
     /// Otonari is closed.
     pub async fn set_sleep_timer(&self, minutes: Option<u16>) -> Result<(), SpeakerError> {
         let time = minutes.map_or_else(String::new, |minutes| {
-            let minutes = minutes.min(LONGEST_SLEEP);
             format!("{:02}:{:02}:00", minutes / 60, minutes % 60)
         });
         self.transport("ConfigureSleepTimer", &[("NewSleepTimerDuration", &time)])
@@ -149,10 +158,15 @@ impl Speaker {
             .await
     }
 
-    pub async fn leave(&self) -> Result<(), SpeakerError> {
-        self.transport("BecomeCoordinatorOfStandaloneGroup", &[])
-            .await
-            .map(drop)
+    /// Leaves the group. When this room led it, another one goes on with the music and a copy of the
+    /// queue. `left` hears which one, before anything else is added to the queue of this room.
+    pub async fn leave(&self, left: impl FnOnce(Option<&DeviceId>)) -> Result<(), SpeakerError> {
+        // What is being added right now would be missing in the copy.
+        let _queueing = self.queueing.lock().await;
+        let answer = self.transport(LEAVE, &[]).await?;
+        let heir = answer.get("DelegatedGroupCoordinatorID");
+        left(heir.and_then(|id| id.parse().ok()).as_ref());
+        Ok(())
     }
 
     /// Everything in the queue, up to 1000 tracks.
@@ -167,6 +181,7 @@ impl Speaker {
             items,
             version,
             read_only: false,
+            coming: 0,
         })
     }
 
@@ -284,6 +299,7 @@ impl Speaker {
             mode: get(&settings, "PlayMode").and_then(|mode| Mode::parse(&mode)),
             item: Some(item),
             account_serial: track_uri.as_deref().and_then(account_serial),
+            failure: None,
         };
         let volume = get(&volume, "CurrentVolume").and_then(|value| value.parse().ok());
         Ok([
@@ -362,10 +378,9 @@ impl Speaker {
         action: &str,
         arguments: &[(&str, &str)],
     ) -> Result<Answer, SpeakerError> {
-        let timeout = if action == "Play" {
-            START_TIMEOUT
-        } else {
-            TIMEOUT
+        let timeout = match action {
+            "Play" | LEAVE => START_TIMEOUT,
+            _ => TIMEOUT,
         };
         Ok(parse_response(
             &self.send(service, action, arguments, timeout).await?,

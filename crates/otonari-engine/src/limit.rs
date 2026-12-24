@@ -21,6 +21,7 @@ use crate::{EngineError, Settings, connect};
 const REGROUPING: Duration = Duration::from_millis(50);
 const LONGEST_REGROUPING: Duration = Duration::from_secs(3);
 const ATTEMPTS: usize = 5;
+const BUSY: EngineError = EngineError::Unsupported("the rooms are being grouped, try again");
 /// How long Spotify may still tell what a device did before.
 const LAG: Duration = Duration::from_secs(3);
 
@@ -49,6 +50,12 @@ pub struct Group {
     rooms: Vec<DeviceId>,
     /// Held until the music it was checked for plays.
     _gates: Gates,
+}
+
+impl Group {
+    pub fn is_one_room(&self) -> bool {
+        self.rooms.len() == 1
+    }
 }
 
 /// Whoever holds these is the only one to regroup these rooms or to check their limits.
@@ -156,9 +163,27 @@ impl Shared {
             }
             leaders = now;
         }
-        Err(EngineError::Unsupported(
-            "the rooms are being grouped, try again",
-        ))
+        Err(BUSY)
+    }
+
+    /// The group of `room`, with nobody else busy with any of its rooms until the result is dropped.
+    pub async fn whole_group(&self, room: &DeviceId) -> Result<Group, EngineError> {
+        let mut group = self.group_of(room).await?;
+        for _ in 0..ATTEMPTS {
+            let known: BTreeSet<_> = group.rooms.iter().chain([&group.leader]).cloned().collect();
+            let mut gates = Gates::new();
+            for room in &known {
+                gates.push(self.limits.enter(OutputId::Sonos(room.clone())).await);
+            }
+            group = self.group_of(room).await?;
+            if known.contains(&group.leader) && group.rooms.iter().all(|one| known.contains(one)) {
+                return Ok(Group {
+                    _gates: gates,
+                    ..group
+                });
+            }
+        }
+        Err(BUSY)
     }
 
     /// Everybody whose music can be heard from `group` without another command.

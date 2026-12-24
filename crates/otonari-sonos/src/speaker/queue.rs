@@ -32,6 +32,8 @@ const NEARBY: u32 = 50;
 const LONGEST: u32 = 1000;
 /// The speaker's answer to a change based on an old look at the queue.
 const OUTDATED: u16 = 1028;
+/// The speaker's answer to music that does not exist, or that is private to somebody else.
+const NOT_FOUND: u16 = 800;
 
 /// Tracks in the queue, counted from 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,8 +171,11 @@ impl Speaker {
             return Ok(());
         }
         match self.add_next(rest, 1).await {
-            Err(SpeakerError::Soap(SoapError::Refused(code))) => {
-                tracing::warn!(code, address = %self.address, "the speaker refused one of a list");
+            Err(
+                error @ (SpeakerError::Soap(SoapError::Refused(_)) | SpeakerError::NotOnSpotify(_)),
+            ) => {
+                let error = &error as &dyn std::error::Error;
+                tracing::warn!(error, address = %self.address, "the speaker refused one of a list");
                 rest.items.pop_front();
                 Ok(())
             }
@@ -420,7 +425,14 @@ impl Speaker {
                     ("EnqueueAsNext", "0"),
                 ],
             )
-            .await?;
+            .await;
+        let answer = match answer {
+            Err(SpeakerError::Soap(SoapError::Refused(NOT_FOUND))) => {
+                let media: Vec<_> = items.iter().map(|item| item.media.to_string()).collect();
+                return Err(SpeakerError::NotOnSpotify(media.join(" or ")));
+            }
+            answer => answer?,
+        };
         let added = Range {
             first: number(&answer, "FirstTrackNumberEnqueued")?,
             count: number(&answer, "NumTracksAdded")?,

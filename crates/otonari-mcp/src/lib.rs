@@ -2,6 +2,7 @@
 //! the same accounts and volume limits as everybody else.
 
 mod dj;
+mod effect;
 mod names;
 mod socket;
 mod wire;

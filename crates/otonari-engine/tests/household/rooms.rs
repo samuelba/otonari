@@ -1,5 +1,7 @@
 //! People, their accounts and their rooms.
 
+use std::ops::RangeInclusive;
+
 use crate::world::*;
 
 #[tokio::test]
@@ -333,4 +335,148 @@ async fn rooms_can_join_each_other_at_the_same_time() {
     let done = tokio::time::timeout(Duration::from_secs(5), both).await;
     let (one, other) = done.expect("they waited for each other");
     assert!(one.is_ok() || other.is_ok());
+}
+
+#[tokio::test]
+async fn a_song_that_did_not_play_is_told_until_other_music_starts() {
+    let home = Home::set_up().await;
+    let list = uri("playlist", 'p');
+    home.play(OFFICE, &list, Some("sam")).await.unwrap();
+    let trouble = |state: &otonari_core::State| {
+        let playback = &state.outputs()[&output(OFFICE)].playback;
+        playback.trouble.as_ref().map(|song| song.title.clone())
+    };
+    for action in [Action::Next, Action::Resume] {
+        home.refuse("RINCON_OFFICE", "True Colors").await;
+        home.until(|state| trouble(state).as_deref() == Some("True Colors"))
+            .await;
+        home.execute(OFFICE, Action::Pause).await.unwrap();
+        assert!(trouble(&home.engine.state()).is_some());
+        home.execute(OFFICE, action).await.unwrap();
+        assert_eq!(trouble(&home.engine.state()), None);
+    }
+}
+
+#[tokio::test]
+async fn a_list_that_is_complete_shows_in_the_queue() {
+    let home = Home::set_up().await;
+    let media = ('a'..='h').map(|letter| uri("track", letter).parse().unwrap());
+    let action = Action::Play {
+        media: media.collect::<Vec<_>>().try_into().unwrap(),
+        profile: Some(profile("sam")),
+        mode: PlayMode::Now,
+        within: None,
+    };
+    let mut events = home.engine.events();
+    home.execute(OFFICE, action).await.unwrap();
+    let office = output(OFFICE);
+    let early = home.engine.queue(&office).await.unwrap();
+    assert_eq!(early.items.len() + early.coming, 8);
+    assert!(early.coming > 0);
+    let complete = Event::QueueChanged {
+        output: office.clone(),
+    };
+    let told = async { while events.recv().await.unwrap() != complete {} };
+    tokio::time::timeout(Duration::from_secs(5), told)
+        .await
+        .unwrap();
+    let late = home.engine.queue(&office).await.unwrap();
+    assert_eq!((late.items.len(), late.coming), (8, 0));
+}
+
+/// More songs than are added before the first one plays.
+fn long_list(letters: RangeInclusive<char>) -> (Vec<String>, Action) {
+    let songs: Vec<_> = letters.map(|letter| uri("track", letter)).collect();
+    let media = songs.iter().map(|song| song.parse().unwrap());
+    let action = Action::Play {
+        media: media.collect::<Vec<_>>().try_into().unwrap(),
+        profile: Some(profile("sam")),
+        mode: PlayMode::Now,
+        within: None,
+    };
+    (songs, action)
+}
+
+async fn songs_in(home: &Home, room: &str) -> (Vec<String>, usize) {
+    let queue = home.engine.queue(&output(room)).await.unwrap();
+    let songs = queue.items.into_iter();
+    let songs = songs.map(|song| song.uri.unwrap().to_string()).collect();
+    (songs, queue.coming)
+}
+
+/// What is in the queue of `room` once nothing more is on its way there.
+async fn complete_list(home: &Home, room: &str) -> Vec<String> {
+    home.until(|state| state.outputs()[&output(room)].follows.is_none())
+        .await;
+    let complete = async {
+        loop {
+            match songs_in(home, room).await {
+                (songs, 0) => return songs,
+                _ => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        }
+    };
+    let complete = tokio::time::timeout(Duration::from_secs(5), complete);
+    complete.await.unwrap()
+}
+
+async fn group_with_a_growing_list(home: &Home) -> Vec<String> {
+    let (songs, play) = long_list('a'..='j');
+    home.execute(OFFICE, play).await.unwrap();
+    let leader = output(OFFICE);
+    let join = Action::Join { leader };
+    home.execute(BEDROOM, join).await.unwrap();
+    songs
+}
+
+#[tokio::test]
+async fn a_list_follows_the_music_when_its_leader_leaves() {
+    let home = Home::set_up().await;
+    let songs = group_with_a_growing_list(&home).await;
+    home.execute(OFFICE, Action::Leave).await.unwrap();
+    let (left, coming) = songs_in(&home, OFFICE).await;
+    assert!(left.len() < songs.len(), "it was complete too early");
+    assert_eq!(coming, 0);
+    assert_eq!(complete_list(&home, BEDROOM).await, songs);
+    assert_eq!(songs_in(&home, OFFICE).await.0, left, "nothing more comes");
+}
+
+#[tokio::test]
+async fn music_that_starts_just_before_its_leader_leaves_moves_too() {
+    let home = Home::set_up().await;
+    group_with_a_growing_list(&home).await;
+    let slow = ("AddMultipleURIsToQueue", Duration::from_millis(150));
+    let room = |world: &mut World, slow| world.rooms.get_mut("RINCON_OFFICE").unwrap().slow = slow;
+    room(&mut home.world.lock().unwrap(), Some(slow));
+    let (songs, play) = long_list('k'..='t');
+    let leave = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        home.execute(OFFICE, Action::Leave).await
+    };
+    let (played, left) = tokio::join!(home.execute(OFFICE, play), leave);
+    played.unwrap();
+    left.unwrap();
+    assert_eq!(songs_in(&home, OFFICE).await.1, 0);
+    assert_eq!(complete_list(&home, BEDROOM).await, songs);
+}
+
+#[tokio::test]
+async fn an_old_list_does_not_replace_what_is_chosen_where_the_music_goes() {
+    let home = Home::set_up().await;
+    group_with_a_growing_list(&home).await;
+    let late = Some((
+        "BecomeCoordinatorOfStandaloneGroup",
+        Duration::from_millis(300),
+    ));
+    let room = |world: &mut World| world.rooms.get_mut("RINCON_OFFICE").unwrap().late = late;
+    room(&mut home.world.lock().unwrap());
+    let (songs, play) = long_list('k'..='t');
+    let play = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        home.execute(BEDROOM, play).await
+    };
+    let (left, played) = tokio::join!(home.execute(OFFICE, Action::Leave), play);
+    left.unwrap();
+    played.unwrap();
+    assert_eq!(complete_list(&home, BEDROOM).await, songs);
 }
