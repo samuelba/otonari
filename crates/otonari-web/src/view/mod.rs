@@ -11,6 +11,7 @@ mod made;
 mod menu;
 mod people;
 mod player;
+mod pull;
 mod queue;
 mod rooms;
 mod search;

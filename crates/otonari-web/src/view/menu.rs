@@ -8,6 +8,7 @@ use otonari_core::{Entry, MediaKind, PlayMode};
 use wasm_bindgen::JsCast as _;
 use web_sys::{Element, HtmlElement, HtmlInputElement, MouseEvent, PointerEvent};
 
+use super::pull::{Pull, PullPanel};
 use crate::app::{App, use_app};
 use crate::icon::{Glyph, Icon};
 use crate::widget::{Cover, Note, Trouble, name_of};
@@ -97,6 +98,7 @@ const fn icon(choice: Choice) -> Icon {
 pub fn MenuSheet() -> impl IntoView {
     let app = use_app();
     let sheet = NodeRef::<html::Dialog>::new();
+    let pull = Pull::new(move || app.menu.set(None));
     let subject = Memo::new(move |_| {
         app.menu
             .with(|menu| menu.as_ref().map(|menu| menu.subject.clone()))
@@ -112,7 +114,10 @@ pub fn MenuSheet() -> impl IntoView {
             (true, false) => {
                 let _ = sheet.show_modal();
             }
-            (false, true) => sheet.close(),
+            (false, true) => {
+                sheet.close();
+                pull.reset();
+            }
             _ => {}
         }
         if stage.get().is_some() {
@@ -171,6 +176,7 @@ pub fn MenuSheet() -> impl IntoView {
     view! {
         <dialog
             class="sheet"
+            class:leaving=move || pull.is_leaving()
             aria-label=label
             node_ref=sheet
             style=("--x", move || format!("{}px", app.menu_at.get().0))
@@ -180,12 +186,13 @@ pub fn MenuSheet() -> impl IntoView {
             on:contextmenu=around
             on:close=closed
         >
-            <div
+            <PullPanel
+                pull
                 on:click=|event| event.stop_propagation()
                 on:contextmenu=|event| event.stop_propagation()
             >
                 {content}
-            </div>
+            </PullPanel>
         </dialog>
     }
 }

@@ -1217,6 +1217,7 @@ input[type="search"] {
   overflow: hidden auto;
   background: var(--background);
   isolation: isolate;
+  transition: translate 200ms ease-out;
 }
 
 .playing > .backdrop {
@@ -1567,8 +1568,14 @@ input[type="search"] {
   max-height: none;
   padding: 0;
   border: 0;
+  overflow: hidden;
   color: inherit;
   background: rgb(0 0 0 / 50%);
+  transition: background 200ms ease-out;
+}
+
+.sheet.leaving {
+  background: none;
 }
 
 .sheet[open] {
@@ -1589,6 +1596,12 @@ input[type="search"] {
   padding: var(--space-l) var(--space-l) calc(var(--space-l) + env(safe-area-inset-bottom));
   border-radius: var(--radius-floating) var(--radius-floating) 0 0;
   background: var(--surface-2);
+  transition: translate 200ms ease-out;
+}
+
+.playing.pulled,
+.sheet > .pulled {
+  transition: none;
 }
 
 .sheet .about,
@@ -1650,6 +1663,7 @@ input[type="search"] {
     border-radius: var(--radius-card);
     translate: min(0px, 100vw - var(--x) - 100% - 8px) min(0px, 100vh - var(--y) - 100% - 8px);
     box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+    transition: none;
   }
 
   .sheet .about {

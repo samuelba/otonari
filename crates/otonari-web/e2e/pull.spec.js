@@ -1,0 +1,184 @@
+// Pulling the menu and the big player down with a finger.
+import { expect, test } from "@playwright/test";
+import { household, playlists, snapshot, songs, uri } from "./household.js";
+
+const PHONE = { width: 390, height: 844 };
+const LIVING_ROOM = "sonos:RINCON_1";
+
+const menu = (page) => page.getByRole("dialog");
+const panel = (page) => page.locator(".sheet > div");
+const player = (page) => page.locator(".playing");
+const top = async (locator) => (await locator.boundingBox()).y;
+
+async function phone(browser, path, viewport = PHONE) {
+  const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true, serviceWorkers: "block" });
+  const page = await context.newPage();
+  const home = await household(page);
+  await page.goto(path);
+  const devtools = await context.newCDPSession(page);
+  const touch = (type, x, y) =>
+    devtools.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  // Goes so far from the middle of something, and stays there.
+  const pull = async (locator, dy, { steps = 10, dx = 0 } = {}) => {
+    const box = await locator.boundingBox();
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await touch("touchStart", x, y);
+    for (let step = 1; step <= steps; step++) await touch("touchMove", x + (dx * step) / steps, y + (dy * step) / steps);
+  };
+  const letGo = () => touch("touchEnd");
+  const rest = () => page.waitForTimeout(200);
+  return { ...home, context, page, pull, letGo, rest };
+}
+
+async function withMenu(browser, viewport) {
+  const it = await phone(browser, "/library/liked", viewport);
+  await it.page.getByRole("button", { name: "More for Slow Tram Home" }).tap();
+  await expect(menu(it.page).getByRole("button", { name: "Play now" })).toBeVisible();
+  return it;
+}
+
+async function withPlayer(browser) {
+  const it = await phone(browser, "/library/liked");
+  await it.page.locator(".mini .now").tap();
+  await expect(player(it.page)).toBeVisible();
+  return it;
+}
+
+test("a menu is pulled down, also by its buttons", async ({ browser }) => {
+  const { context, page, sent, pull, letGo, rest } = await withMenu(browser);
+  const before = sent.length;
+  for (const part of [panel(page).locator(".about"), menu(page).getByRole("button", { name: "Play now" })]) {
+    const start = await top(panel(page));
+    await pull(part, 200);
+    await expect.poll(() => top(panel(page))).toBeCloseTo(start + 200, 0);
+    await rest();
+    await letGo();
+    await expect(menu(page)).toHaveCount(0);
+    await page.getByRole("button", { name: "More for Slow Tram Home" }).tap();
+    await expect(menu(page)).toBeVisible();
+    await expect.poll(() => top(panel(page))).toBeCloseTo(start, 0);
+  }
+  expect(sent.slice(before)).toEqual([]);
+  await context.close();
+});
+
+test("a menu that is hardly pulled goes back", async ({ browser }) => {
+  const { context, page, pull, letGo, rest } = await withMenu(browser);
+  const start = await top(panel(page));
+  await pull(panel(page).locator(".about"), 50);
+  await rest();
+  await letGo();
+  await expect.poll(() => top(panel(page))).toBeCloseTo(start, 0);
+  await expect(menu(page)).toBeVisible();
+  await context.close();
+});
+
+test("a quick pull is enough", async ({ browser }) => {
+  const { context, page, pull, letGo } = await withMenu(browser);
+  await pull(panel(page).locator(".about"), 90, { steps: 3 });
+  await letGo();
+  await expect(menu(page)).toHaveCount(0);
+  await context.close();
+});
+
+test("a menu that is scrolled scrolls back first", async ({ browser }) => {
+  const { context, page, pull, letGo, rest } = await withMenu(browser, { width: 390, height: 360 });
+  const choices = menu(page).locator(".choices");
+  const start = await top(panel(page));
+  await pull(choices, -120);
+  await letGo();
+  await expect.poll(() => choices.evaluate((it) => it.scrollTop)).toBeGreaterThan(50);
+  await rest();
+  await pull(choices, 140);
+  expect(await top(panel(page))).toBeCloseTo(start, 0);
+  await letGo();
+  await expect.poll(() => choices.evaluate((it) => it.scrollTop)).toBeLessThan(50);
+  await expect(menu(page)).toBeVisible();
+  await context.close();
+});
+
+test("the player is pulled down to the page before", async ({ browser }) => {
+  const { context, page, pull, letGo, rest } = await withPlayer(browser);
+  const cover = player(page).locator(".cover.big");
+  await pull(cover, 60);
+  await expect.poll(() => top(player(page))).toBeCloseTo(60, 0);
+  await rest();
+  await letGo();
+  await expect.poll(() => top(player(page))).toBeCloseTo(0, 0);
+  await expect(page).toHaveURL(/playing$/);
+  await pull(cover, 300);
+  await letGo();
+  await expect(page).toHaveURL(/library\/liked$/);
+  await expect(player(page)).toHaveCount(0);
+  await context.close();
+});
+
+test("the player stays when a finger goes sideways or over a slider", async ({ browser }) => {
+  const { context, page, pull, letGo } = await withPlayer(browser);
+  await pull(player(page).locator(".cover.big"), 60, { dx: 150 });
+  expect(await top(player(page))).toBeCloseTo(0, 0);
+  await letGo();
+  await pull(player(page).getByRole("slider", { name: "Position" }), 200);
+  expect(await top(player(page))).toBeCloseTo(0, 0);
+  await letGo();
+  await expect(page).toHaveURL(/playing$/);
+  await context.close();
+});
+
+test("a finger still moves the sliders of the player", async ({ browser }) => {
+  const { context, page, sent, pull, letGo } = await withPlayer(browser);
+  const last = (type) => sent.map(({ body }) => body?.action).findLast((action) => action?.type === type);
+  for (const [name, type, value] of [
+    ["Position", "seek", "position_ms"],
+    ["Volume of Living Room", "set_volume", "volume"],
+  ]) {
+    const slider = player(page).getByRole("slider", { name });
+    const before = Number(await slider.inputValue());
+    await pull(slider, 10, { dx: 100 });
+    await letGo();
+    await expect.poll(() => last(type)?.[value]).toBeGreaterThan(before);
+  }
+  expect(await top(player(page))).toBeCloseTo(0, 0);
+  await context.close();
+});
+
+test("another song does not take the player from the finger", async ({ browser }) => {
+  const { context, page, tell, pull, letGo, rest } = await withPlayer(browser);
+  await pull(player(page).locator(".cover.big"), 60);
+  const { playback } = snapshot().outputs[0];
+  tell({ event: "playback_changed", output: LIVING_ROOM, playback: { ...playback, item: songs[2] } });
+  await expect(player(page).locator("h1")).toHaveText(songs[2].title);
+  await rest();
+  await letGo();
+  await expect.poll(() => top(player(page))).toBeCloseTo(0, 0);
+  await context.close();
+});
+
+test("the player comes back when the browser has no page before it", async ({ browser }) => {
+  const { context, page, pull, letGo } = await withPlayer(browser);
+  await page.evaluate(() => (history.back = () => {}));
+  await pull(player(page).locator(".cover.big"), 300);
+  await letGo();
+  await expect.poll(() => top(player(page))).toBeGreaterThan(500);
+  await expect.poll(() => top(player(page))).toBeCloseTo(0, 0);
+  await context.close();
+});
+
+test("a menu beside the pointer is not pulled", async ({ browser }) => {
+  // With `hasTouch` it would have no pointer to be beside.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  await household(page);
+  await page.goto(`/playlist/${uri("playlist", 1).split(":").pop()}`);
+  await page.getByRole("button", { name: `More for ${playlists[0].title}` }).click();
+  const start = await top(panel(page));
+  const box = await panel(page).locator(".about").boundingBox();
+  const devtools = await context.newCDPSession(page);
+  const touch = (type, touchPoints) => devtools.send("Input.dispatchTouchEvent", { type, touchPoints });
+  await touch("touchStart", [{ x: box.x + 60, y: box.y + 20 }]);
+  for (let step = 1; step <= 10; step++) await touch("touchMove", [{ x: box.x + 60, y: box.y + 20 + step * 20 }]);
+  expect(await top(panel(page))).toBeCloseTo(start, 0);
+  await touch("touchEnd", []);
+  await expect(menu(page)).toBeVisible();
+  await context.close();
+});
