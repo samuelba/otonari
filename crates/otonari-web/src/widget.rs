@@ -2,7 +2,7 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use otonari_core::client::time;
+use otonari_core::client::{silence, time};
 use otonari_core::{Action, MediaKind, Output, OutputId, Repeat};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::Closure;
@@ -369,6 +369,7 @@ pub fn Progress() -> impl IntoView {
             .with(|item| item.as_ref()?.duration_ms)
             .filter(|duration| *duration > 0)
     });
+    let hint = Memo::new(move |_| app.leader.with(|room| room.as_ref().and_then(silence)));
     // Another track gets another slider: what was held belongs to the one before.
     let track = Memo::new(move |_| (app.playing(), duration.get()));
     #[allow(
@@ -379,25 +380,31 @@ pub fn Progress() -> impl IntoView {
     move || {
         let (_, duration) = track.get();
         let duration = duration?;
+        if let Some(text) = hint.get() {
+            return Some(view! { <p class="note stalled" role="status">{text}</p> }.into_any());
+        }
         on_cleanup(move || app.seek_dropped());
         let position = Signal::derive(move || app.position());
         let elapsed = Signal::derive(move || time(position.get() as u64));
-        Some(view! {
-            <div class="progress">
-                <span class="number">{elapsed}</span>
-                <Slider
-                    class="lamp"
-                    label="Position"
-                    text=elapsed
-                    value=position
-                    max=Signal::stored(duration as f64)
-                    step=1000.0
-                    moved=move |position| app.seek(position)
-                    released=move || app.seek_released()
-                />
-                <span class="number">{time(duration)}</span>
-            </div>
-        })
+        Some(
+            view! {
+                <div class="progress">
+                    <span class="number">{elapsed}</span>
+                    <Slider
+                        class="lamp"
+                        label="Position"
+                        text=elapsed
+                        value=position
+                        max=Signal::stored(duration as f64)
+                        step=1000.0
+                        moved=move |position| app.seek(position)
+                        released=move || app.seek_released()
+                    />
+                    <span class="number">{time(duration)}</span>
+                </div>
+            }
+            .into_any(),
+        )
     }
 }
 

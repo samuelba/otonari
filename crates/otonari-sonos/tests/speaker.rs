@@ -39,6 +39,8 @@ struct Fake {
     batches: Vec<usize>,
     /// What the app adds right after the queue was cleared.
     after_clearing: Option<&'static str>,
+    /// Part of an address that Spotify does not know.
+    unknown: Option<&'static str>,
     /// How long the queue was when playback started.
     length_at_play: usize,
     /// Commands other than questions and queue changes, with their argument.
@@ -82,6 +84,10 @@ async fn answer(
         }
         if action.starts_with("Add") && fake.patience == Some(fake.batches.len()) {
             return fault(804);
+        }
+        let is_unknown = |part: &str| argument("EnqueuedURIs").contains(part);
+        if fake.unknown.is_some_and(is_unknown) {
+            return fault(800);
         }
         fake.version += 1;
     }
@@ -153,6 +159,7 @@ async fn answer(
             fake.version += 1;
         }
         "Pause" => return fault(701),
+        "Next" if fake.track > 0 && fake.track == fake.queue.len() => return fault(711),
         _ => {
             let value = [
                 "CurrentURI",
@@ -689,7 +696,7 @@ async fn controls_reach_the_speaker() {
     speaker.set_sleep_timer(Some(90)).await.unwrap();
     speaker.set_sleep_timer(None).await.unwrap();
     speaker.join(&"RINCON_B".parse().unwrap()).await.unwrap();
-    speaker.leave().await.unwrap();
+    speaker.leave(|_| {}).await.unwrap();
     assert_eq!(
         fake.lock().unwrap().log,
         [
@@ -703,9 +710,28 @@ async fn controls_reach_the_speaker() {
             "ConfigureSleepTimer 01:30:00",
             "ConfigureSleepTimer",
             "SetAVTransportURI x-rincon:RINCON_B",
+            "GetTransportInfo",
             "BecomeCoordinatorOfStandaloneGroup",
         ]
     );
+}
+
+#[tokio::test]
+async fn refusals_that_mean_something_say_what() {
+    let (speaker, fake) = start(1, 1).await;
+    let error = speaker.next().await.unwrap_err();
+    assert!(matches!(error, SpeakerError::EndOfQueue));
+    fake.lock().unwrap().unknown = Some("spotify");
+    let song = media(1);
+    let enqueued = speaker
+        .enqueue(&song, &account(TOKEN), PlayMode::Last)
+        .await;
+    let missing = &song.as_slice()[0];
+    assert_eq!(
+        enqueued.unwrap_err().to_string(),
+        format!("Sonos cannot get {missing} from Spotify")
+    );
+    assert_eq!(fake.lock().unwrap().queue.len(), 1);
 }
 
 #[tokio::test]

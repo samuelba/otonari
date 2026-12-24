@@ -1,6 +1,51 @@
 //! Which room and whose music an app is about.
 
-use crate::{Output, OutputId, ProfileId, State, Status};
+use crate::{Cause, Output, OutputId, ProfileId, State, Status, Trouble};
+
+/// What Spotify calls a browser tab, followed by the browser.
+const BROWSER_TAB: &str = "Web Player";
+
+/// Why nothing is heard in `room` although nobody stopped it, and what to do.
+pub fn silence(room: &Output) -> Option<String> {
+    match room.playback.status {
+        Status::Stalled => Some(stalled(room)),
+        Status::Stopped => room.playback.trouble.as_ref().map(explain),
+        _ => None,
+    }
+}
+
+/// Like [`silence`], and also which song was left out while others play.
+pub fn hint(room: &Output) -> Option<String> {
+    silence(room).or_else(|| room.playback.trouble.as_ref().map(explain))
+}
+
+/// `trouble` as a sentence to show.
+pub fn explain(trouble: &Trouble) -> String {
+    let song = match trouble.title.as_str() {
+        "" => "A song".into(),
+        title => format!("“{title}”"),
+    };
+    match trouble.cause {
+        Cause::PlaysElsewhere => format!(
+            "{song} stopped because this Spotify account also plays somewhere else. \
+             It can only play in one place at a time."
+        ),
+        Cause::NotAllowed => {
+            format!("{song} was left out. Spotify does not let this account play it.")
+        }
+        Cause::Unknown => format!("{song} did not play."),
+    }
+}
+
+/// Only the device itself can help.
+fn stalled(room: &Output) -> String {
+    let place = if room.name.starts_with(BROWSER_TAB) {
+        "the Spotify tab".into()
+    } else {
+        format!("Spotify on {}", room.name)
+    };
+    format!("Nothing is playing yet. Open {place} and press play there.")
+}
 
 /// Where music plays and from whose account, as chosen when it was asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,8 +67,7 @@ impl Followed {
     /// The room to follow now: where something plays, unless the last one is still good.
     #[must_use]
     pub fn follow(self, state: &State) -> Self {
-        let plays =
-            |output: &Output| matches!(output.playback.status, Status::Playing | Status::Loading);
+        let plays = |output: &Output| output.playback.status.is_on();
         let room = self.room.as_ref().and_then(|room| state.leader(room));
         if room.is_some_and(|room| self.is_used || plays(room)) {
             return self;
@@ -111,6 +155,47 @@ mod tests {
         ]
         .into_iter()
         .fold(State::default(), State::apply)
+    }
+
+    #[test]
+    fn a_stalled_device_says_what_to_do() {
+        let hint = |name: &str, status| {
+            let mut output = Output::new("connect:tab".parse().unwrap(), name);
+            output.playback.status = status;
+            silence(&output)
+        };
+        assert_eq!(
+            hint("Web Player (Chrome)", Status::Stalled).unwrap(),
+            "Nothing is playing yet. Open the Spotify tab and press play there."
+        );
+        assert_eq!(
+            hint("Robin's Phone", Status::Stalled).unwrap(),
+            "Nothing is playing yet. Open Spotify on Robin's Phone and press play there."
+        );
+        assert_eq!(hint("Web Player (Chrome)", Status::Playing), None);
+    }
+
+    #[test]
+    fn a_song_that_did_not_play_is_explained() {
+        let room = |status, cause| {
+            let mut output = Output::new(id("Bath"), "Bath");
+            output.playback.status = status;
+            output.playback.trouble = Some(Trouble {
+                title: "Song".into(),
+                cause,
+                since_ms: 0,
+            });
+            output
+        };
+        let stopped = room(Status::Stopped, Cause::PlaysElsewhere);
+        assert!(silence(&stopped).unwrap().contains("somewhere else"));
+        assert_eq!(silence(&stopped), hint(&stopped));
+        let skipped = room(Status::Playing, Cause::NotAllowed);
+        assert_eq!(silence(&skipped), None, "other music plays");
+        assert!(hint(&skipped).unwrap().starts_with("“Song” was left out."));
+        let mut unknown = room(Status::Stopped, Cause::Unknown);
+        unknown.playback.trouble.as_mut().unwrap().title.clear();
+        assert_eq!(silence(&unknown).unwrap(), "A song did not play.");
     }
 
     #[test]

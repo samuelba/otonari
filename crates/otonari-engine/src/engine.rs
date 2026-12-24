@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use otonari_core::{DeviceId, Event, Output, OutputId, ProfileId, State};
+use otonari_core::{DeviceId, Event, Output, OutputId, Playback, ProfileId, State};
 use otonari_sonos::monitor::{self, Changed, Timing, Update};
 use otonari_sonos::{Network, Speaker};
 use otonari_spotify::{Endpoints, Spotify, SpotifyError};
@@ -19,7 +19,7 @@ use tokio::time::{Instant, timeout};
 use crate::limit::Limits;
 use crate::local::Local;
 use crate::logins::Logins;
-use crate::pace::Pace;
+use crate::pace::{Growing, Pace};
 use crate::settings::{Person, SonosSettings};
 use crate::start::Starts;
 use crate::{EngineError, Settings, Store, connect, sonos};
@@ -95,6 +95,7 @@ pub(crate) struct Shared {
     pub limits: Limits,
     pub starts: Arc<Starts>,
     pub pace: Pace,
+    pub growing: Growing,
     pub local: Local,
     sleep_timers: Mutex<BTreeMap<OutputId, SleepTimer>>,
     /// Asks for news about Connect devices.
@@ -152,6 +153,7 @@ impl Engine {
             limits: Limits::default(),
             starts: Arc::default(),
             pace: config.pace,
+            growing: Growing::default(),
             local: Local::new(config.local),
             sleep_timers: Mutex::default(),
             look: Notify::new(),
@@ -206,6 +208,25 @@ impl Engine {
         matches!(timeout(LONGEST_LOOK, is_new).await, Ok(Ok(_)))
     }
 
+    /// Asks a Sonos room how it is right now. All others tell by themselves.
+    pub async fn look_at(&self, output: &OutputId) -> Result<(), EngineError> {
+        let leader = self.shared.leader(output)?.id;
+        let rooms = [&leader, output].map(|output| match output {
+            OutputId::Sonos(room) => Some(room),
+            _ => None,
+        });
+        let is_alone = leader == *output;
+        for room in rooms.into_iter().flatten().skip(usize::from(is_alone)) {
+            let updates = self.shared.speaker(room)?.look(room.clone()).await?;
+            for update in updates {
+                let settings = self.shared.settings().clone();
+                self.shared
+                    .publish(|state| sonos::events(state, &settings, update, now_ms()));
+            }
+        }
+        Ok(())
+    }
+
     /// Stops playing on this computer, and tells the speakers that nobody listens any more. Otherwise they keep trying for minutes, which
     /// holds up their events for everybody else.
     pub async fn close(&self) {
@@ -251,6 +272,25 @@ impl Shared {
             // Fails only when nobody listens.
             let _ = self.events.send(event);
         }
+    }
+
+    /// Forgets which song did not play before the command that began at `start_ms`, because something
+    /// else is heard now.
+    pub fn forget_trouble(&self, output: &OutputId, start_ms: u64) {
+        self.publish(|state| {
+            let old = state.outputs().get(output).filter(|output| {
+                let trouble = output.playback.trouble.as_ref();
+                trouble.is_some_and(|trouble| trouble.since_ms <= start_ms)
+            });
+            let forgotten = old.map(|output| Event::PlaybackChanged {
+                output: output.id.clone(),
+                playback: Playback {
+                    trouble: None,
+                    ..output.playback.clone()
+                },
+            });
+            forgotten.into_iter().collect()
+        });
     }
 
     /// Has the rooms asked about what a command did.

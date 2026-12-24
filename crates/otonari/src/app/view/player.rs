@@ -2,8 +2,8 @@
 
 use iced::widget::{button, column, container, row, slider, space};
 use iced::{Alignment, Color, Length, Padding};
-use otonari_core::client::time;
-use otonari_core::{Action, MediaKind, OutputId, Repeat, Status};
+use otonari_core::client::{silence, time};
+use otonari_core::{Action, MediaKind, OutputId, Repeat};
 use otonari_design::{radius, space as gap};
 
 use super::super::icon::Icon;
@@ -50,7 +50,7 @@ impl App {
             let choose = container(self.room_button(200.0)).center_x(Length::Fill);
             return choose.padding(gap::M).into();
         };
-        let is_playing = matches!(room.playback.status, Status::Playing | Status::Loading);
+        let is_playing = room.playback.status.is_on();
         let next = Message::Do(room.id.clone(), Action::Next);
         let content = row![
             container(self.now(self.size.width - 140.0, 44.0)).width(Length::Fill),
@@ -74,10 +74,13 @@ impl App {
             Some(item) => {
                 let picture = self.covers.get(item.art_url.as_ref(), art::Size::Row);
                 let picture = picture.map(|picture| picture.handle.clone());
-                let by = if self.layout() == Layout::Phone {
-                    format!("{room} · {}", item.artist)
-                } else {
+                let hint = self.leader().and_then(silence);
+                let by = if self.layout() != Layout::Phone {
                     item.artist.clone()
+                } else if let Some(hint) = hint {
+                    hint
+                } else {
+                    format!("{room} · {}", item.artist)
                 };
                 let title = widget::shorten(&item.title, names, 14.0);
                 let by = widget::shorten(&by, names, 13.0);
@@ -162,7 +165,7 @@ impl App {
             return widget::play_button(false, side, look, None);
         };
         let playback = &room.playback;
-        let is_playing = matches!(playback.status, Status::Playing | Status::Loading);
+        let is_playing = playback.status.is_on();
         let act = |action| Some(Message::Do(room.id.clone(), action));
         let on = |is_on: bool| if is_on { look.accent_text } else { look.muted };
         let (icon, label, repeat) = match playback.repeat {
@@ -218,6 +221,9 @@ impl App {
         let Some((playback, duration)) = playback.zip(duration) else {
             return space().height(20).into();
         };
+        if let Some(text) = self.leader().and_then(silence) {
+            return widget::note(text, look);
+        }
         let known = playback.position_at(now_ms()) as f32;
         let position = self.sought().unwrap_or(known);
         let bar = slider(0.0..=duration as f32, position, Message::Seeking)

@@ -81,11 +81,13 @@ pub fn QueueRows() -> impl IntoView {
 #[component]
 fn Rows(room: OutputId, queue: Queue) -> impl IntoView {
     let app = use_app();
+    let coming = queue.on_their_way().map(|text| view! { <Note text/> });
     let Queue {
         items,
         current,
         version,
         read_only,
+        ..
     } = queue;
     let rows = (1..).zip(items).filter_map(|(index, item)| {
         let position = NonZeroU32::new(index)?;
@@ -108,5 +110,8 @@ fn Rows(room: OutputId, queue: Queue) -> impl IntoView {
         let current = Signal::stored(current == Some(index));
         Some(view! { <Row item number current disabled=read_only press=go>{remove}</Row> })
     });
-    view! { <ol class="tracks">{rows.collect_view()}</ol> }
+    view! {
+        <ol class="tracks">{rows.collect_view()}</ol>
+        {coming}
+    }
 }

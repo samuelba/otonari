@@ -11,7 +11,16 @@ pub enum Status {
     Stopped,
     Loading,
     Playing,
+    /// Told to play, but nothing is heard, such as from a browser tab that sleeps.
+    Stalled,
     Paused,
+}
+
+impl Status {
+    /// Whether the big button pauses.
+    pub const fn is_on(self) -> bool {
+        matches!(self, Self::Playing | Self::Loading | Self::Stalled)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -34,6 +43,28 @@ pub struct Item {
     pub duration_ms: Option<u64>,
 }
 
+/// Why a song did not play, or stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cause {
+    /// Spotify plays from an account in one place at a time.
+    PlaysElsewhere,
+    /// Spotify does not let the account play this song.
+    NotAllowed,
+    #[serde(other)]
+    Unknown,
+}
+
+/// A song that did not play, although nobody stopped it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Trouble {
+    /// Empty when it is not known.
+    pub title: String,
+    pub cause: Cause,
+    /// When it was told, on the engine's clock.
+    pub since_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Playback {
     pub status: Status,
@@ -46,6 +77,9 @@ pub struct Playback {
     pub measured_at_ms: u64,
     pub shuffle: bool,
     pub repeat: Repeat,
+    /// The last song that did not play, until other music has played for a while.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<Trouble>,
 }
 
 impl Playback {
@@ -91,6 +125,7 @@ mod tests {
     fn only_playing_moves_on() {
         assert_eq!(playback(Status::Playing).position_at(52_000), 3_000);
         assert_eq!(playback(Status::Paused).position_at(52_000), 1_000);
+        assert_eq!(playback(Status::Stalled).position_at(52_000), 1_000);
     }
 
     #[test]

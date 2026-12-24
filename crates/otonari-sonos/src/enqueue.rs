@@ -6,6 +6,7 @@ use crate::Account;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Enqueue {
+    pub media: MediaUri,
     pub uri: String,
     pub metadata: String,
 }
@@ -55,7 +56,11 @@ impl Enqueue {
              SA_RINCON2311_X_#Svc2311-{}-Token</desc></item></DIDL-Lite>",
             account.token.as_str()
         );
-        Ok(Self { uri, metadata })
+        Ok(Self {
+            media: media.clone(),
+            uri,
+            metadata,
+        })
     }
 }
 

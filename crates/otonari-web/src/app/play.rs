@@ -4,8 +4,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use otonari_core::client::{PLAYS_AT_MOST, Place, Shelf, foresee, outcome};
 use otonari_core::{
-    Action, Answer, Command, MediaList, MediaUri, Output, OutputId, PlayMode, ProfileId, Status,
-    Volume, Within,
+    Action, Answer, Command, MediaList, MediaUri, Output, OutputId, PlayMode, ProfileId, Volume,
+    Within,
 };
 
 use super::{App, Seek};
@@ -283,7 +283,7 @@ pub fn press(room: &Output) -> Action {
 }
 
 pub fn is_on(room: &Output) -> bool {
-    matches!(room.playback.status, Status::Playing | Status::Loading)
+    room.playback.status.is_on()
 }
 
 fn track(room: &Output) -> Option<&MediaUri> {

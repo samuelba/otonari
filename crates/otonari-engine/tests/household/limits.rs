@@ -31,7 +31,9 @@ async fn nobody_gets_past_a_volume_limit() {
 async fn a_limit_holds_whatever_makes_the_sound() {
     let home = Home::set_up().await;
     home.turn("RINCON_OFFICE", 100);
-    home.play(BEDROOM, &uri("track", 'a'), None).await.unwrap();
+    home.play(BEDROOM, &uri("playlist", 'p'), None)
+        .await
+        .unwrap();
     home.log();
     let leader = output(BEDROOM);
     home.execute(OFFICE, Action::Join { leader }).await.unwrap();

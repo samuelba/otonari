@@ -9,6 +9,8 @@ use crate::{MediaUri, OutputId, ProfileId, Repeat, Volume};
 
 /// The most that can be queued at once.
 const MAX_MEDIA: usize = 500;
+/// Sonos counts no further than a minute less than a day.
+const LONGEST_SLEEP: u16 = 24 * 60 - 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidCommand {
@@ -16,6 +18,8 @@ pub enum InvalidCommand {
     MediaCount(usize),
     #[error("a room cannot join itself")]
     JoinsItself,
+    #[error("a sleep timer runs for at most {LONGEST_SLEEP} minutes, not {0}")]
+    SleepsTooLong(NonZeroU16),
 }
 
 /// Between 1 and 500 things to play.
@@ -74,6 +78,9 @@ impl Command {
     pub fn new(output: OutputId, action: Action) -> Result<Self, InvalidCommand> {
         match &action {
             Action::Join { leader } if *leader == output => Err(InvalidCommand::JoinsItself),
+            Action::StartSleepTimer { minutes } if minutes.get() > LONGEST_SLEEP => {
+                Err(InvalidCommand::SleepsTooLong(*minutes))
+            }
             _ => Ok(Self { output, action }),
         }
     }
@@ -229,6 +236,7 @@ mod tests {
             r#"{"type":"set_volume","volume":180}"#,
             r#"{"type":"start_sleep_timer","minute":30}"#,
             r#"{"type":"start_sleep_timer","minutes":0}"#,
+            r#"{"type":"start_sleep_timer","minutes":1440}"#,
             r#"{"type":"play_from_queue","position":0,"version":9}"#,
             r#"{"type":"remove_from_queue","position":1}"#,
             r#"{"type":"join","leader":"sonos:RINCON_1"}"#,

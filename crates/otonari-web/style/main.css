@@ -352,6 +352,10 @@ ol {
   text-align: end;
 }
 
+.stalled {
+  text-align: center;
+}
+
 .progress .number {
   min-width: 40px;
 }

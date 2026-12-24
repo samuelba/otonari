@@ -268,7 +268,7 @@ async fn only_spotify_ends_a_login() {
     let (spotify, fake) = start_with(tokens("access-0", 0)).await;
     fake.lock().unwrap().token_error = Some((503, "down"));
     let error = spotify.account().await.unwrap_err();
-    assert!(matches!(error, SpotifyError::Refused { status: 503, .. }));
+    assert!(matches!(error, SpotifyError::Down(503)));
     fake.lock().unwrap().token_error = Some((400, "invalid_grant"));
     let error = spotify.account().await.unwrap_err();
     assert!(matches!(error, SpotifyError::LoginExpired));
@@ -280,6 +280,33 @@ async fn short_waits_are_waited_out() {
     fake.lock().unwrap().failures = vec![(429, 0, json!({})), (429, 0, json!({}))];
     spotify.account().await.unwrap();
     assert_eq!(log(&fake).len(), 3);
+}
+
+#[tokio::test]
+async fn a_short_outage_goes_unnoticed_when_only_looking() {
+    let (spotify, fake) = start(&[me()]).await;
+    fake.lock().unwrap().failures = vec![(503, 0, json!({})), (502, 0, json!({}))];
+    spotify.account().await.unwrap();
+    assert_eq!(log(&fake).len(), 3);
+}
+
+#[tokio::test]
+async fn a_longer_outage_is_reported() {
+    let (spotify, fake) = start(&[me()]).await;
+    fake.lock().unwrap().failures = vec![(503, 0, json!({})); 4];
+    let error = spotify.account().await.unwrap_err();
+    assert_eq!(error.to_string(), "Spotify has a problem right now (503)");
+    assert_eq!(log(&fake).len(), 3);
+}
+
+#[tokio::test]
+async fn a_change_is_not_repeated_after_an_outage() {
+    let (spotify, fake) = start(&[]).await;
+    let device: DeviceId = "phone".parse().unwrap();
+    fake.lock().unwrap().failures = vec![(503, 0, json!({}))];
+    let error = spotify.next(&device).await.unwrap_err();
+    assert!(matches!(error, SpotifyError::Down(503)));
+    assert_eq!(log(&fake).len(), 1, "it may have been done already");
 }
 
 #[tokio::test]

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use otonari_core::{Item, MediaUri, Repeat, Status};
+use otonari_core::{Cause, Item, MediaUri, Repeat, Status};
 
 use roxmltree::Node;
 
@@ -18,6 +18,15 @@ pub struct TransportChange {
     pub item: Option<Option<Item>>,
     /// The `sn` of the Spotify account that plays.
     pub account_serial: Option<u32>,
+    pub failure: Option<Box<Failure>>,
+}
+
+/// A song that did not play. Only events tell, and they tell it once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    /// Empty when the speaker does not tell.
+    pub title: String,
+    pub cause: Cause,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -67,7 +76,30 @@ pub fn parse_event(event: &str) -> Result<TransportChange, ParseError> {
         mode: val(root, "CurrentPlayMode").and_then(Mode::parse),
         item,
         account_serial: track_uri.and_then(account_serial),
+        failure: failure(root),
     })
+}
+
+fn failure(root: Node<'_, '_>) -> Option<Box<Failure>> {
+    let status = val(root, "TransportStatus").filter(|status| status.starts_with("ERROR"))?;
+    let cause = if status.contains("STREAM_LIMIT") {
+        Cause::PlaysElsewhere
+    } else if status.contains("ACCESS_DENIED") {
+        Cause::NotAllowed
+    } else {
+        Cause::Unknown
+    };
+    // `4,2311,<title>,Spotify,x-sonos-spotify:<address>,,0`, and a title may have commas as well.
+    let title = val(root, "TransportErrorDescription").and_then(|text| {
+        let song = text.splitn(3, ',').nth(2)?;
+        let (song, _address) = song.rsplit_once(",x-")?;
+        let (title, _service) = song.rsplit_once(',')?;
+        Some(title)
+    });
+    Some(Box::new(Failure {
+        title: title.unwrap_or_default().to_owned(),
+        cause,
+    }))
 }
 
 pub fn parse_status(text: &str) -> Option<Status> {
@@ -242,6 +274,49 @@ mod tests {
     fn an_empty_queue_clears_the_track() {
         let change = change(r#"<CurrentTrackURI val=""/><CurrentTrackMetaData val=""/>"#);
         assert_eq!(change.item, Some(None));
+    }
+
+    #[test]
+    fn a_song_that_does_not_play_is_told() {
+        let failed = |status, description: &str| {
+            let description = escape(description);
+            let fields = format!(
+                r#"<TransportStatus val="{status}"/><TransportErrorDescription val="{description}"/>"#
+            );
+            change(&fields).failure
+        };
+        let because = |title: &str, cause| {
+            let title = title.into();
+            Some(Box::new(Failure { title, cause }))
+        };
+        let song = "4,2311,Music, Soul & Me,Spotify,\
+            x-sonos-spotify:spotify%3atrack%3a1?sid=9&flags=8240&sn=3,,0";
+        assert_eq!(
+            failed("ERROR_ACCESS_DENIED", song),
+            because("Music, Soul & Me", Cause::NotAllowed)
+        );
+        assert_eq!(
+            failed("ERROR_SONOS_STREAM_LIMIT", song),
+            because("Music, Soul & Me", Cause::PlaysElsewhere)
+        );
+        assert_eq!(
+            failed("ERROR_SOMETHING_NEW", song),
+            because("Music, Soul & Me", Cause::Unknown)
+        );
+        assert_eq!(failed("OK", song), None);
+        for unreadable in [
+            "",
+            "4",
+            "4,2311",
+            "4,2311,",
+            "4,2311,Song",
+            "4,2311,,Spotify,x-a:1,,0",
+        ] {
+            assert_eq!(
+                failed("ERROR_ACCESS_DENIED", unreadable),
+                because("", Cause::NotAllowed)
+            );
+        }
     }
 
     #[test]

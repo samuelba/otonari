@@ -1,6 +1,7 @@
 //! What an agent sends and gets. The comments are what it reads about them. It gets no more of
 //! Spotify's content than it needs to choose.
 
+use otonari_core::client::explain;
 use otonari_core::{
     Entry, Item, Output, OutputId, PlayMode, Profile, Repeat, State, Status, Volume,
 };
@@ -14,7 +15,7 @@ pub struct Search {
     pub text: String,
     /// Whose Spotify account to search with. Anybody's when left out.
     pub person: Option<String>,
-    /// How many results to skip, to see more
+    /// How many results to skip, to see more. Spotify shows the first 1000.
     #[serde(default)]
     pub offset: u32,
 }
@@ -145,7 +146,7 @@ pub struct Together {
 pub struct Timer {
     /// Name of the room
     pub room: String,
-    /// Pauses after so many minutes. 0 stops the timer.
+    /// Pauses after so many minutes, at most 1439. 0 stops the timer.
     pub minutes: u16,
 }
 
@@ -246,7 +247,8 @@ pub struct Place {
     /// Tells apart rooms with the same name. Works wherever a name does.
     pub id: String,
     pub kind: Kind,
-    /// `stopped`, `loading`, `playing` or `paused`
+    /// `stopped`, `loading`, `playing`, `paused` or `stalled`: Spotify says it plays, but nothing is
+    /// heard until somebody presses play on the device itself
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub song: Option<Song>,
@@ -267,7 +269,10 @@ pub struct Place {
     /// Whose account plays right now
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plays_from: Option<String>,
-    /// Spotify has not told yet what the last command did. This may be from before it.
+    /// Why a song did not play a moment ago. Tell the listener.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// The last command does not show here yet. This may be from before it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub may_be_outdated: bool,
 }
@@ -291,6 +296,7 @@ impl Place {
                 Status::Stopped => "stopped",
                 Status::Loading => "loading",
                 Status::Playing => "playing",
+                Status::Stalled => "stalled",
                 Status::Paused => "paused",
             },
             song: playback.item.as_ref().map(Song::from),
@@ -305,6 +311,7 @@ impl Place {
             together_with: others.map(|other| other.name.clone()).collect(),
             belongs_to: name(&room.default_profile),
             plays_from: name(&playback.profile),
+            problem: playback.trouble.as_ref().map(explain),
             may_be_outdated: false,
         }
     }
@@ -315,6 +322,11 @@ pub struct Places {
     pub rooms: Vec<Place>,
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde wants it")]
+const fn is_none(count: &usize) -> bool {
+    *count == 0
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Queue {
     /// Which of the songs plays, counted from 1
@@ -322,6 +334,10 @@ pub struct Queue {
     pub current: Option<u32>,
     /// From the current one on
     pub songs: Vec<Song>,
-    /// How many more there are
+    /// How many more are in the queue
     pub more: usize,
+    /// How many songs or albums of a long list are still being added, one every few seconds. Do not
+    /// add them again.
+    #[serde(skip_serializing_if = "is_none")]
+    pub on_their_way: usize,
 }

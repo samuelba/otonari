@@ -9,7 +9,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{Request, Response, StatusCode};
-use otonari_core::{DeviceId, Status, Volume};
+use otonari_core::{Cause, DeviceId, Status, Volume};
 use otonari_sonos::Network;
 use otonari_sonos::monitor::{Changed, Config, Timing, Update, run};
 use otonari_sonos::topology::Room;
@@ -392,6 +392,24 @@ async fn a_late_event_does_not_bring_back_the_past() {
     home.a
         .notify("AVTransport", transport("PAUSED_PLAYBACK"))
         .await;
+    assert_eq!(home.wait_for(status).await.1, Status::Playing);
+}
+
+#[tokio::test]
+async fn a_song_that_did_not_play_is_told_although_the_speaker_says_all_is_well() {
+    let mut home = start(events_only(), |_, _| {}).await;
+    home.subscribed().await;
+    let failed = r#"<TransportState val="STOPPED"/>
+        <TransportStatus val="ERROR_SONOS_STREAM_LIMIT"/>
+        <TransportErrorDescription val="4,2311,Heartbeats,Spotify,x-sonos-spotify:1,,0"/>"#;
+    home.a.notify("AVTransport", last_change(failed)).await;
+    let failure = |update| match update {
+        Update::Transport { change, .. } => change.failure,
+        _ => None,
+    };
+    let failure = home.wait_for(failure).await;
+    assert_eq!(failure.title, "Heartbeats");
+    assert_eq!(failure.cause, Cause::PlaysElsewhere);
     assert_eq!(home.wait_for(status).await.1, Status::Playing);
 }
 

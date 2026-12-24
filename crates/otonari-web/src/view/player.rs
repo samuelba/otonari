@@ -2,6 +2,7 @@
 
 use leptos::prelude::*;
 use leptos_router::components::A;
+use otonari_core::client::silence;
 use otonari_core::{Action, Output, OutputId};
 
 use super::queue::QueueRows;
@@ -71,7 +72,11 @@ pub fn MiniPlayer() -> impl IntoView {
     let app = use_app();
     let has_room = Memo::new(move |_| app.leader.with(Option::is_some));
     let on = Memo::new(move |_| app.leader.with(|room| room.as_ref().is_some_and(is_on)));
+    let hint = Memo::new(move |_| app.leader.with(|room| room.as_ref().and_then(silence)));
     let by = move || {
+        if let Some(hint) = hint.get() {
+            return hint;
+        }
         let room = app
             .output
             .with(|room| room.as_ref().map(|room| room.name.clone()))

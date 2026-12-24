@@ -6,7 +6,7 @@ use std::time::Duration;
 use otonari_core::api::sentence;
 use otonari_core::{
     Action, Answer, Command, Event, MediaKind, MediaUri, Output, OutputId, ProfileId, Query,
-    Repeat, Volume,
+    Repeat, State, Volume,
 };
 use otonari_engine::{Engine, EngineError};
 use rmcp::handler::server::wrapper::Parameters;
@@ -15,13 +15,13 @@ use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Mutex, Notify};
 use tokio::task::AbortHandle;
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 
-use crate::names;
 use crate::wire::{
     Collection, Control, Controlled, Found, Inside, Library, Loudness, People, Person, Place,
     Places, Play, Queue, Room, Search, Shelf, Song, Timer, Together,
 };
+use crate::{effect, names};
 
 /// How long devices are followed after an agent's last question.
 const AWAKE: Duration = Duration::from_secs(5 * 60);
@@ -29,12 +29,21 @@ const AWAKE: Duration = Duration::from_secs(5 * 60);
 const REPORTS: Duration = Duration::from_millis(800);
 const QUIET: Duration = Duration::from_millis(150);
 const LONGEST_REPORT: Duration = Duration::from_secs(2);
+/// How long a room may take to do what it was told, and how soon to look again, then ever later:
+/// questions keep an older speaker busy.
+const LONGEST_CHANGE: Duration = Duration::from_secs(4);
+const LOOK_AGAIN: Duration = Duration::from_millis(200);
+const LONGEST_WAIT: Duration = Duration::from_millis(800);
+/// How long new music may load before the answer. Only then is it clear whether Spotify refuses it.
+const LONGEST_LOADING: Duration = Duration::from_millis(2500);
 /// The most songs at once.
 const MOST_URIS: usize = 200;
 /// How much of a queue is worth reading.
 const UPCOMING: usize = 30;
 /// Results of a search per page.
 const PAGE: u32 = 10;
+/// Spotify shows no more results than this.
+const MOST_RESULTS: u32 = 1000;
 
 type Answered<T> = Result<Json<T>, String>;
 
@@ -92,25 +101,56 @@ impl Dj {
 
     /// Does it, and tells how the room is then.
     async fn act(&self, room: &OutputId, action: Action) -> Answered<Place> {
+        let before = self.engine.state();
         let mut events = self.engine.events();
-        self.execute(room, action).await?;
-        self.report(room, &mut events).await
+        self.execute(room, action.clone()).await?;
+        let start = Instant::now();
+        let shows = |now: &State| {
+            let may_load = !effect::is_new_music(&action) || start.elapsed() > LONGEST_LOADING;
+            effect::shows(&before, now, room, &action) && (may_load || !effect::loads(now, room))
+        };
+        self.report(room, &mut events, shows).await
     }
 
-    /// How `room` is once it has reported what a command did.
-    async fn report(&self, room: &OutputId, events: &mut Receiver<Event>) -> Answered<Place> {
-        let is_known = if let OutputId::Connect(_) = room {
-            self.engine.looked_since(Instant::now()).await
-        } else {
-            let state = self.engine.state();
-            let group = state.leader(room).map(|leader| state.group(&leader.id));
-            let group = group.unwrap_or_default().into_iter();
-            let mut group: Vec<_> = group.map(|room| room.id.clone()).collect();
-            group.push(room.clone());
-            settle(events, &group).await;
-            true
+    /// How `room` is once it `shows` what a command did.
+    async fn report(
+        &self,
+        room: &OutputId,
+        events: &mut Receiver<Event>,
+        shows: impl Fn(&State) -> bool,
+    ) -> Answered<Place> {
+        let (state, is_known) = match room {
+            OutputId::Connect(_) => {
+                let is_known = self.engine.looked_since(Instant::now()).await;
+                (self.engine.state(), is_known)
+            }
+            OutputId::Local => {
+                settle(events, room).await;
+                let state = self.engine.state();
+                let is_known = shows(&state);
+                (state, is_known)
+            }
+            OutputId::Sonos(_) => {
+                let changed = async {
+                    let mut wait = LOOK_AGAIN;
+                    loop {
+                        let is_new = self.engine.look_at(room).await.is_ok();
+                        let state = self.engine.state();
+                        if is_new && shows(&state) {
+                            return state;
+                        }
+                        sleep(wait).await;
+                        wait = (wait * 2).min(LONGEST_WAIT);
+                    }
+                };
+                let changed = timeout(LONGEST_CHANGE, changed).await;
+                let is_known = changed.is_ok();
+                (changed.unwrap_or_else(|_| self.engine.state()), is_known)
+            }
         };
-        let Json(mut place) = self.place(room)?;
+        let shown = state.outputs().get(room);
+        let shown = shown.ok_or_else(|| sentence(EngineError::UnknownOutput(room.clone())))?;
+        let mut place = Place::new(&state, shown);
         place.may_be_outdated = !is_known;
         Ok(Json(place))
     }
@@ -119,13 +159,6 @@ impl Dj {
         let command = Command::new(room.clone(), action).map_err(sentence)?;
         let done = self.engine.execute(&command).await;
         done.map_err(|error| self.explain(error))
-    }
-
-    fn place(&self, room: &OutputId) -> Answered<Place> {
-        let state = self.engine.state();
-        let shown = state.outputs().get(room);
-        let shown = shown.ok_or_else(|| sentence(EngineError::UnknownOutput(room.clone())))?;
-        Ok(Json(Place::new(&state, shown)))
     }
 
     fn explain(&self, error: EngineError) -> String {
@@ -172,8 +205,8 @@ impl Dj {
     }
 }
 
-/// Waits until one of `rooms` has reported something, and then has nothing more to say.
-async fn settle(events: &mut Receiver<Event>, rooms: &[OutputId]) {
+/// Waits until `room` has reported something, and then has nothing more to say.
+async fn settle(events: &mut Receiver<Event>, room: &OutputId) {
     let start = Instant::now();
     let mut until = start + REPORTS;
     while let Ok(news) = timeout_at(until, events.recv()).await {
@@ -182,8 +215,8 @@ async fn settle(events: &mut Receiver<Event>, rooms: &[OutputId]) {
                 Event::PlaybackChanged { output, .. }
                 | Event::VolumeChanged { output, .. }
                 | Event::OutputGone { output },
-            ) => rooms.contains(&output),
-            Ok(Event::OutputChanged { output }) => rooms.contains(&output.id),
+            ) => output == *room,
+            Ok(Event::OutputChanged { output }) => output.id == *room,
             Ok(_) => false,
             Err(RecvError::Lagged(_)) => true,
             Err(RecvError::Closed) => return,
@@ -229,6 +262,11 @@ impl Dj {
         if text.trim().is_empty() {
             return Err("Say what to search for".into());
         }
+        if offset > MOST_RESULTS - PAGE {
+            return Err(format!(
+                "Spotify shows only the first {MOST_RESULTS} results"
+            ));
+        }
         let who = names::searcher(&self.engine.state(), person.as_deref())?
             .id
             .clone();
@@ -240,7 +278,8 @@ impl Dj {
             found.playlists.len(),
         ];
         let is_full = lists.into_iter().any(|length| length >= PAGE as usize);
-        found.next = is_full.then_some(offset + PAGE);
+        let next = offset + PAGE;
+        found.next = (is_full && next <= MOST_RESULTS - PAGE).then_some(next);
         Ok(Json(found))
     }
 
@@ -263,6 +302,13 @@ impl Dj {
             Shelf::Playlists => Query::Playlists { offset },
             Shelf::Albums => Query::SavedAlbums { offset },
         };
+        let is_whole = matches!(
+            query,
+            Query::TopTracks | Query::TopArtists | Query::RecentTracks
+        );
+        if is_whole && offset > 0 {
+            return Ok(Json(Found::default()));
+        }
         self.ask(&who, query).await
     }
 
@@ -318,6 +364,7 @@ impl Dj {
             current: queue.current,
             songs: rest.iter().take(UPCOMING).map(Song::from).collect(),
             more: rest.len().saturating_sub(UPCOMING),
+            on_their_way: queue.coming,
         }))
     }
 
@@ -377,24 +424,29 @@ impl Dj {
             ));
         }
         let mut events = self.engine.events();
-        let mut joined = Vec::new();
+        let mut joined: Vec<&Output> = Vec::new();
         for room in rooms.into_iter().filter(|room| room.id != leader.id) {
             let join = Action::Join {
                 leader: leader.id.clone(),
             };
             if let Err(error) = self.execute(&room.id, join).await {
-                let joined = names::list(joined.into_iter());
+                let joined = names::list(joined.iter().map(|room| room.name.as_str()));
                 return Err(format!(
                     "{} did not join: {error}. Joined before that: {joined}",
                     room.name
                 ));
             }
-            joined.push(room.name.as_str());
+            joined.push(room);
         }
-        self.report(&leader.id, &mut events).await
+        let are_together = |now: &State| {
+            let led = |room: &OutputId| now.leader(room).map(|leader| leader.id.clone());
+            let leader = led(&leader.id);
+            joined.iter().all(|room| led(&room.id) == leader)
+        };
+        self.report(&leader.id, &mut events, are_together).await
     }
 
-    /// Takes a Sonos room out of its group. It is quiet then.
+    /// Takes a Sonos room out of its group. It is quiet then. A room on its own just plays on.
     #[tool(annotations(
         title = "Ungroup a room",
         destructive_hint = true,
@@ -405,7 +457,7 @@ impl Dj {
         self.act(&room.id, Action::Leave).await
     }
 
-    /// Pauses a room after some minutes.
+    /// Pauses a room after some minutes. Sonos rooms can take up to a minute longer.
     #[tool(annotations(
         title = "Sleep timer",
         destructive_hint = false,

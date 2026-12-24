@@ -17,6 +17,7 @@ use crate::events::{Notification, Subscriber, Subscription};
 use crate::monitor::{Report, Timing, Update};
 use crate::soap::Service;
 use crate::topology::Room;
+use crate::transport::TransportChange;
 use crate::{ParseError, Speaker, SpeakerError, rendering, topology, transport};
 
 const INBOX: usize = 16;
@@ -307,6 +308,9 @@ impl Watcher {
         if told.is_empty() {
             return Ok(());
         }
+        for failure in told.iter().filter_map(only_failure) {
+            reports.send(failure).await?;
+        }
         if let Ok(answer) = timeout(PATIENCE, self.look(reports)).await
             && answer?.is_ok()
         {
@@ -336,6 +340,22 @@ impl Watcher {
             },
         }))
     }
+}
+
+/// What `news` says about a song that did not play. The speaker does not tell when it is asked.
+fn only_failure(news: &News) -> Option<News> {
+    let News::Room(Update::Transport { room, change, .. }) = news else {
+        return None;
+    };
+    let failure = Some(change.failure.clone()?);
+    Some(News::Room(Update::Transport {
+        room: room.clone(),
+        change: TransportChange {
+            failure,
+            ..TransportChange::default()
+        },
+        position_ms: None,
+    }))
 }
 
 fn ticker(period: Duration) -> Interval {

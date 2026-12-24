@@ -23,6 +23,7 @@ futures = "0.3"
 otonari-soloist.workspace = true
 otonari-sonos.workspace = true
 otonari-spotify.workspace = true
+reqwest.workspace = true
 rmcp = { version = "3.17", default-features = false, features = ["client"] }
 serde_json.workspace = true
 tempfile = "3"

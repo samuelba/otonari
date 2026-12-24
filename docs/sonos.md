@@ -46,6 +46,36 @@ Speakers send their state right after `SUBSCRIBE`. `AVTransport` events do not i
 so Otonari asks for it. A speaker that cannot reach Otonari, for example because of a firewall, is
 polled instead.
 
+## Songs that do not play
+
+A speaker skips a song it cannot play, or stops, and says why only in an `AVTransport` event:
+`TransportStatus` is an error, and `TransportErrorDescription` has the title, as in
+`4,2311,<title>,Spotify,x-sonos-spotify:…,,0`. When it is asked with `GetTransportInfo`, it answers
+`OK`. Otonari shows two of these errors in its own words:
+
+- `ERROR_SONOS_STREAM_LIMIT`: the same Spotify account also plays somewhere else.
+- `ERROR_ACCESS_DENIED`: Spotify does not let the account play this song.
+
+Skipping past either end of the queue is refused with error 711. Music that does not exist, or is
+private to somebody else, is refused with error 800.
+
+## The sleep timer
+
+The speaker counts by itself, up to 23:59:00, so the timer works while Otonari is closed. In two
+tests the music stopped 45 seconds after the timer had reached zero.
+
+## Leaving a group
+
+`BecomeCoordinatorOfStandaloneGroup` stops the music even in a room that is already alone. Otonari
+does not send it there.
+
+When the leader of a group leaves, another room goes on with the music and gets a copy of the queue.
+The answer names it in `DelegatedGroupCoordinatorID`. With a Play:1 that took 6.6 seconds. A list
+that is still being added goes on in that room.
+
+Music that is still loading (`TRANSITIONING`) stops in the other rooms when the leader leaves. So
+Otonari waits until it plays, for up to 5 seconds.
+
 ## Starting a song quickly
 
 While an older speaker (Play:1, Play:3) plays, it needs about a second for every track that is added,
@@ -61,6 +91,8 @@ loading the music.
   tracks are added before the first one plays. The others follow in the background, the first after 10
   seconds and then one every 5 seconds, so that the speaker still answers quickly. A list of 200
   tracks is complete after about 20 minutes. If Otonari is closed earlier, the list stays shorter.
+
+Somebody who skips to a song that is not there yet gets it at once: Otonari adds it and skips again.
 
 The background work ends when somebody chooses other music or clears the queue, also in the Sonos app.
 Tracks that are added to the queue meanwhile stay where they were put.

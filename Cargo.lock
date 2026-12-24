@@ -3438,6 +3438,7 @@ dependencies = [
  "otonari-soloist",
  "otonari-sonos",
  "otonari-spotify",
+ "reqwest",
  "rmcp",
  "serde",
  "serde_json",

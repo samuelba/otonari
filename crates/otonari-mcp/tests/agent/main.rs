@@ -313,3 +313,119 @@ async fn a_slow_device_is_waited_for() {
     let room = agent.call("set_volume", loud).await.unwrap();
     assert_eq!(room["may_be_outdated"], true, "{room}");
 }
+
+#[tokio::test]
+async fn an_answer_shows_what_the_command_did() {
+    let agent = Agent::new().await;
+    let slow = |lag| {
+        let mut world = agent.home.world.lock().unwrap();
+        world.rooms.get_mut("RINCON_OFFICE").unwrap().lag = Some(lag);
+    };
+    slow(Duration::from_millis(900));
+    let play = json!({"room": "Office", "uris": [uri("track", 'a')], "person": "Sam"});
+    let room = agent.call("play", play).await.unwrap();
+    assert_eq!(room["status"], "playing", "{room}");
+    assert!(room["may_be_outdated"].is_null());
+    let repeat = json!({"room": "Office", "action": "repeat_one"});
+    let room = agent.call("control", repeat).await.unwrap();
+    assert_eq!(room["repeat"], "one", "{room}");
+    slow(Duration::from_secs(60));
+    let play = json!({"room": "Office", "uris": [uri("track", 'b')], "person": "Sam"});
+    let room = agent.call("play", play).await.unwrap();
+    assert_eq!(room["status"], "loading", "{room}");
+    assert!(room["may_be_outdated"].is_null(), "{room}");
+    let again = json!({"room": "Office", "action": "repeat_all"});
+    let room = agent.call("control", again).await.unwrap();
+    assert_eq!(room["may_be_outdated"], true, "{room}");
+}
+
+#[tokio::test]
+async fn a_room_on_its_own_plays_on_when_it_is_ungrouped() {
+    let agent = Agent::new().await;
+    let play = json!({"room": "Office", "uris": [uri("track", 'a')], "person": "Sam"});
+    agent.call("play", play).await.unwrap();
+    agent.home.log();
+    let office = json!({"room": "Office"});
+    let room = agent.call("ungroup_room", office).await.unwrap();
+    assert_eq!(room["status"], "playing");
+    assert!(agent.home.log().is_empty());
+}
+
+#[tokio::test]
+async fn a_queue_tells_what_is_still_missing() {
+    let mut home = Home::set_up().await;
+    home.config.pace.first = Duration::from_secs(60);
+    home.engine = otonari_engine::Engine::start(home.config.clone()).unwrap();
+    home.until(|state| state.outputs().len() >= 2).await;
+    let agent = Agent::at(home).await;
+    let songs = ('a'..='i').map(|letter| uri("track", letter));
+    let songs: Vec<_> = songs.collect();
+    let play = json!({"room": "Office", "uris": songs, "person": "Sam"});
+    agent.call("play", play).await.unwrap();
+    let queue = || agent.call("get_queue", json!({"room": "Office"}));
+    let early = queue().await.unwrap();
+    let there = early["songs"].as_array().unwrap().len();
+    assert!(there < songs.len(), "{early}");
+    assert_eq!(early["on_their_way"], songs.len() - there, "{early}");
+    let next = json!({"room": "Office", "action": "next"});
+    for song in &songs[1..] {
+        let room = agent.call("control", next.clone()).await.unwrap();
+        assert_eq!(room["song"]["uri"], *song, "{room}");
+    }
+    let late = queue().await.unwrap();
+    assert!(late["on_their_way"].is_null(), "{late}");
+    let error = agent.call("control", next).await.unwrap_err();
+    assert_eq!(error, "The queue has no more songs in this direction");
+}
+
+#[tokio::test]
+async fn an_agent_asks_no_further_than_there_is_something() {
+    let agent = Agent::new().await;
+    for what in ["top_songs", "top_artists", "recent"] {
+        let more = json!({"what": what, "person": "Sam", "offset": 50});
+        let more = agent.call("get_library", more).await.unwrap();
+        assert_eq!(more, json!({}), "{what}");
+    }
+    let far = json!({"text": "calm", "offset": 991});
+    let error = agent.call("search", far).await.unwrap_err();
+    assert_eq!(error, "Spotify shows only the first 1000 results");
+    let last = json!({"text": "calm", "offset": 990});
+    let last = agent.call("search", last).await.unwrap();
+    assert!(last["next"].is_null(), "{last}");
+    for minutes in [1440, u16::MAX] {
+        let long = json!({"room": "Office", "minutes": minutes});
+        let error = agent.call("sleep_timer", long).await.unwrap_err();
+        assert!(error.contains("at most 1439 minutes"), "{error}");
+    }
+    assert!(agent.home.log().is_empty());
+}
+
+#[tokio::test]
+async fn a_leader_that_leaves_shows_nobody_beside_it() {
+    let agent = Agent::new().await;
+    let together = json!({"leader": "Office", "rooms": ["Bedroom"]});
+    agent.call("group_rooms", together).await.unwrap();
+    let office = json!({"room": "Office"});
+    let room = agent.call("ungroup_room", office).await.unwrap();
+    assert!(room["together_with"].is_null(), "{room}");
+    assert!(room["may_be_outdated"].is_null(), "{room}");
+}
+
+#[tokio::test]
+async fn an_agent_learns_which_song_did_not_play() {
+    let agent = Agent::new().await;
+    let play = json!({"room": "Office", "uris": [uri("track", 'a')], "person": "Sam"});
+    agent.call("play", play).await.unwrap();
+    agent.home.refuse("RINCON_OFFICE", "True Colors").await;
+    let problem = async {
+        loop {
+            let rooms = agent.call("list_rooms", json!({})).await.unwrap();
+            if rooms.to_string().contains("“True Colors” was left out") {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), problem)
+        .await
+        .expect("nobody is told");
+}

@@ -299,7 +299,7 @@ impl App {
             return self.ask_for_a_room();
         };
         let action = match room.playback.status {
-            Status::Playing | Status::Loading => Action::Pause,
+            Status::Playing | Status::Loading | Status::Stalled => Action::Pause,
             Status::Paused | Status::Stopped => Action::Resume,
         };
         let output = output.id.clone();

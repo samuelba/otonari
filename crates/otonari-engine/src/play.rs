@@ -5,7 +5,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use otonari_core::{
-    Action, Command, DeviceId, MediaKind, MediaList, MediaUri, Output, OutputId, PlayMode,
+    Action, Command, DeviceId, Event, MediaKind, MediaList, MediaUri, Output, OutputId, PlayMode,
     ProfileId, Queue, Volume, Within,
 };
 use otonari_sonos::monitor::Changed;
@@ -14,7 +14,9 @@ use otonari_sonos::{Account, Cue, Enqueue, Music, SpeakerError};
 use otonari_spotify::{Spotify, SpotifyError, Start};
 
 use crate::EngineError;
-use crate::engine::{Engine, Shared, lock};
+use crate::engine::{Engine, Shared, lock, now_ms};
+use crate::limit::Group;
+use crate::pace::Seat;
 use crate::settings::Person;
 use crate::start::{Start as Preparing, Turn};
 
@@ -25,6 +27,8 @@ const MAX_TRACKS: usize = 500;
 const MAX_WHOLE: u32 = 100;
 /// Connect queues one track per request, and requests are counted.
 const MAX_CONNECT_QUEUE: usize = 20;
+/// Sonos leaves out songs of a list that it cannot get, so the next one may not be enough.
+const SKIP_ATTEMPTS: usize = 3;
 const NO_QUEUE: &str = "Spotify does not let other apps change the queue of this device";
 
 /// What can be heard on a Connect device.
@@ -101,6 +105,14 @@ impl Sound<'_> {
     }
 }
 
+fn starts_music(action: &Action) -> bool {
+    match action {
+        Action::Play { mode, .. } => *mode == PlayMode::Now,
+        Action::Resume | Action::Next | Action::Previous | Action::PlayFromQueue { .. } => true,
+        _ => false,
+    }
+}
+
 async fn unless_paused(
     preparing: &Preparing,
     spotify: &Spotify,
@@ -135,7 +147,11 @@ impl Engine {
     pub async fn queue(&self, output: &OutputId) -> Result<Queue, EngineError> {
         let leader = self.shared.leader(output)?;
         match &leader.id {
-            OutputId::Sonos(room) => Ok(self.shared.speaker(room)?.list_queue().await?),
+            OutputId::Sonos(room) => {
+                let coming = self.shared.growing.left(&leader.id);
+                let queue = self.shared.speaker(room)?.list_queue().await?;
+                Ok(Queue { coming, ..queue })
+            }
             OutputId::Local => self.shared.queue_here(),
             OutputId::Connect(_) => Err(EngineError::Unsupported(NO_QUEUE)),
         }
@@ -147,7 +163,11 @@ impl Shared {
         let output = self.output(command.output())?;
         match &output.id {
             OutputId::Sonos(room) => {
+                let (leader, start_ms) = (self.leader(&output.id)?.id, now_ms());
                 let result = self.on_sonos(&output, room, command.action()).await;
+                if result.is_ok() && starts_music(command.action()) {
+                    self.forget_trouble(&leader, start_ms);
+                }
                 self.look_after(command.action(), room);
                 result
             }
@@ -188,13 +208,13 @@ impl Shared {
         output.ok_or_else(|| EngineError::UnknownOutput(id.clone()))
     }
 
-    fn leader(&self, id: &OutputId) -> Result<Output, EngineError> {
+    pub fn leader(&self, id: &OutputId) -> Result<Output, EngineError> {
         let leader = self.state().leader(id).cloned();
         leader.ok_or_else(|| EngineError::UnknownOutput(id.clone()))
     }
 
     async fn on_sonos(
-        &self,
+        self: &Arc<Self>,
         output: &Output,
         room: &DeviceId,
         action: &Action,
@@ -241,7 +261,7 @@ impl Shared {
             }
             Action::Next => {
                 let group = self.ready_group(room, false).await?;
-                group.speaker.next().await?;
+                self.next_on_sonos(&group).await?;
             }
             Action::Previous => {
                 let group = self.ready_group(room, false).await?;
@@ -275,7 +295,7 @@ impl Shared {
                 };
                 self.join_group(room, leader).await?;
             }
-            Action::Leave => speaker.leave().await?,
+            Action::Leave => self.leave_group(room).await?,
             Action::StartSleepTimer { minutes } => {
                 group.set_sleep_timer(Some(minutes.get())).await?;
             }
@@ -298,8 +318,49 @@ impl Shared {
         Ok(())
     }
 
+    /// Somebody who skips fast can be ahead of a list that is still being added.
+    async fn next_on_sonos(&self, group: &Group) -> Result<(), EngineError> {
+        let leader = OutputId::Sonos(group.leader.clone());
+        for _ in 0..SKIP_ATTEMPTS {
+            let left = self.growing.left(&leader);
+            match group.speaker.next().await {
+                Err(SpeakerError::EndOfQueue) if self.growing.hurry(&leader, left).await => {}
+                done => return Ok(done?),
+            }
+        }
+        Ok(group.speaker.next().await?)
+    }
+
+    async fn leave_group(&self, room: &DeviceId) -> Result<(), EngineError> {
+        let group = self.whole_group(room).await?;
+        // A room that leaves goes quiet, also when it was alone.
+        if group.is_one_room() {
+            return Ok(());
+        }
+        // A list that is still being added follows the music.
+        let follow = |heir: Option<&DeviceId>| {
+            let seat = heir.and_then(|heir| self.seat(heir));
+            self.growing.follow(&OutputId::Sonos(room.clone()), seat);
+        };
+        Ok(self.speaker(room)?.leave(follow).await?)
+    }
+
+    /// Ends whatever was being added to the queue of `leader`.
+    fn seat(&self, leader: &DeviceId) -> Option<Seat> {
+        let output = OutputId::Sonos(leader.clone());
+        let Ok(speaker) = self.speaker(leader) else {
+            tracing::warn!(%output, "the music went on in an unknown room");
+            return None;
+        };
+        Some(Seat {
+            speaker,
+            turn: self.starts.take_queue(&output),
+            output,
+        })
+    }
+
     async fn play_on_sonos(
-        &self,
+        self: &Arc<Self>,
         room: &DeviceId,
         media: &MediaList,
         within: Option<&Within>,
@@ -326,17 +387,19 @@ impl Shared {
     }
 
     async fn start_on_sonos(
-        &self,
+        self: &Arc<Self>,
         room: &DeviceId,
         media: &MediaList,
         within: Option<&Within>,
         person: &Person,
         account: &Account,
-        mut cue: RoomCue<'_>,
+        cue: RoomCue<'_>,
     ) -> Result<(), EngineError> {
         let media = self.expand_for_sonos(media, person, account).await?;
         let (group, _adding) = self.ready_group_for(room, account.serial, true).await?;
         let (leader, speaker) = (&group.leader, &group.speaker);
+        // The rooms may have been grouped differently since.
+        let mut cue = RoomCue { leader, ..cue };
         let is_quick = |within: &&Within| {
             let kind = within.of.kind();
             matches!(kind, MediaKind::Album | MediaKind::Playlist) && within.length <= MAX_WHOLE
@@ -359,7 +422,20 @@ impl Shared {
         let music = Music::List(&media);
         let rest = speaker.play(leader, music, account, &mut cue).await?;
         if let Some((rest, list)) = rest.zip(cue.list) {
-            tokio::spawn(self.pace.add(speaker.clone(), rest, list));
+            let seat = Seat {
+                output: OutputId::Sonos(leader.clone()),
+                speaker: speaker.clone(),
+                turn: list,
+            };
+            let progress = self.growing.begin(seat, rest.len());
+            let adding = self.pace.add(rest, progress);
+            let shared = Arc::downgrade(self);
+            tokio::spawn(async move {
+                let output = adding.await;
+                if let Some((shared, output)) = shared.upgrade().zip(output) {
+                    shared.publish(|_| vec![Event::QueueChanged { output }]);
+                }
+            });
         }
         Ok(())
     }
@@ -475,7 +551,7 @@ impl Shared {
             }
             Action::Pause => match spotify.pause(device).await {
                 // Nothing plays yet, and what is being prepared is no longer wanted.
-                Err(SpotifyError::Refused { .. }) if is_starting => Ok(()),
+                Err(SpotifyError::Refused { .. } | SpotifyError::Down(_)) if is_starting => Ok(()),
                 paused => paused.map_err(failed),
             },
             Action::Seek { position_ms } => {

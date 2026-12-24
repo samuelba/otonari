@@ -18,7 +18,7 @@ pub use command::{Action, Command, InvalidCommand, MediaList, PlayMode, Within};
 pub use local::{LocalPlayer, LocalStage};
 pub use media::{MediaKind, MediaUri};
 pub use output::{DeviceId, InvalidOutputId, Output, OutputId};
-pub use playback::{Item, Playback, Repeat, Status};
+pub use playback::{Cause, Item, Playback, Repeat, Status, Trouble};
 pub use profile::{InvalidProfileId, Profile, ProfileId};
 pub use state::{Event, State};
 pub use volume::{InvalidVolume, Volume};

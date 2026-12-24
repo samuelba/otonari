@@ -25,6 +25,9 @@ pub enum SpotifyError {
     QuotaExceeded(Duration),
     #[error("not possible with {}s", .0.as_str())]
     Unsupported(MediaKind),
+    /// Its servers fail for now. It may still have done what it was asked to.
+    #[error("Spotify has a problem right now ({0})")]
+    Down(u16),
     #[error("Spotify refused ({status}): {message}")]
     Refused { status: u16, message: String },
 }
@@ -74,6 +77,10 @@ pub(crate) async fn check(response: Response) -> Result<Response, SpotifyError> 
             SpotifyError::QuotaExceeded(wait)
         }
         StatusCode::TOO_MANY_REQUESTS => SpotifyError::RateLimited(wait),
+        StatusCode::INTERNAL_SERVER_ERROR
+        | StatusCode::BAD_GATEWAY
+        | StatusCode::SERVICE_UNAVAILABLE
+        | StatusCode::GATEWAY_TIMEOUT => SpotifyError::Down(status.as_u16()),
         _ => SpotifyError::Refused {
             status: status.as_u16(),
             message: if message.is_empty() { reason } else { message },

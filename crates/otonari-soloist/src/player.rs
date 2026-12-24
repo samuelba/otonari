@@ -77,6 +77,7 @@ impl Player {
                 current: view.playback.item.is_some().then_some(1),
                 version: 0,
                 read_only: true,
+                coming: 0,
             };
         }
         view
