@@ -6,6 +6,7 @@ mod browse;
 mod connect;
 pub mod engine;
 pub mod error;
+mod foresee;
 mod limit;
 mod local;
 mod logins;

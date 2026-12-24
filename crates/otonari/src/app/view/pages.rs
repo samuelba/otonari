@@ -32,7 +32,9 @@ impl App {
         };
         let greeting = format!("Hello, {}", self.name(viewer));
         let people = (self.layout() != Layout::Desktop).then(|| self.people());
-        let mut page = column![widget::title(greeting, look), people].spacing(gap::XL);
+        let trouble = self.shelves.home_trouble(self.viewer());
+        let trouble = trouble.map(|error| self.trouble(error, Some(Message::Go(Page::Home))));
+        let mut page = column![widget::title(greeting, look), people, trouble].spacing(gap::XL);
         for shelf in otonari_core::client::HOME {
             if let Some(section) = self.section(&shelf) {
                 page = page.push(section);
@@ -89,12 +91,10 @@ impl App {
             Shelf::Mix(_) => ("Played the most", None),
             _ => ("Favourite artists", None),
         };
-        let content: View<'_> = if let Some(error) = &list.error {
-            self.trouble(error, Some(Message::Go(Page::Home)))
-        } else if !list.entries.is_empty() {
+        let content: View<'_> = if !list.entries.is_empty() {
             self.covers(list.entries.iter(), Some(1))
         } else if list.tracks.is_empty() {
-            // An empty library needs no headings.
+            // An empty library needs no headings, and what went wrong is said once above.
             list.loading.then(|| widget::note("Loading…", self.look))?
         } else if *shelf == Shelf::Recent {
             self.recent(&list.tracks)

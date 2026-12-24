@@ -214,6 +214,12 @@ impl Shelves {
         self.0.get(&(profile?.clone(), shelf.clone()))
     }
 
+    /// Why the first page is not up to date. The parts of it mostly fail for the same reason.
+    pub fn home_trouble(&self, profile: Option<&ProfileId>) -> Option<&str> {
+        let mut lists = HOME.iter().filter_map(|shelf| self.get(profile, shelf));
+        lists.find_map(|list| list.error.as_deref())
+    }
+
     /// What is known to play from the whole of `shelf`, and where the rest of it starts.
     pub fn known(&self, profile: &ProfileId, shelf: &Shelf) -> (Vec<MediaUri>, Option<u32>) {
         let list = self.get(Some(profile), shelf);
@@ -541,6 +547,30 @@ mod tests {
         shelves.loaded(&sam, &Shelf::Liked, 0, Ok(page(1, None)), 10);
         assert!(!shelves.open(&sam, &Shelf::Liked, 9 + FRESH_MS));
         assert!(shelves.open(&sam, &Shelf::Liked, 10 + FRESH_MS));
+    }
+
+    #[test]
+    fn the_first_page_keeps_what_it_had_and_fails_once() {
+        let sam: ProfileId = "sam".parse().unwrap();
+        let mut shelves = Shelves::default();
+        for shelf in HOME {
+            shelves.open(&sam, &shelf, 0);
+            shelves.loaded(&sam, &shelf, 0, Ok(page(2, None)), 0);
+        }
+        assert_eq!(shelves.home_trouble(Some(&sam)), None);
+        for shelf in &HOME[1..] {
+            assert!(shelves.open(&sam, shelf, FRESH_MS));
+            let answer = Err("back in 43 min".into());
+            shelves.loaded(&sam, shelf, 0, answer, FRESH_MS);
+        }
+        assert_eq!(shelves.home_trouble(Some(&sam)), Some("back in 43 min"));
+        assert_eq!(shelves.home_trouble(None), None);
+        let lists = HOME.map(|shelf| shelves.get(Some(&sam), &shelf).unwrap().tracks.len());
+        assert_eq!(lists, [2; 4]);
+        assert!(
+            shelves.open(&sam, &HOME[1], FRESH_MS),
+            "it can be tried again"
+        );
     }
 
     #[test]

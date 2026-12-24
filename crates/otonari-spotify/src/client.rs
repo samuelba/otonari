@@ -12,6 +12,8 @@ use tokio::sync::{Mutex, OnceCell, watch};
 use tokio::time::{Instant, sleep};
 
 use crate::error::check;
+use crate::player::{DEVICES, PLAYBACK};
+use crate::quota::{Quota, kind};
 use crate::station::Stations;
 use crate::wire::Shared;
 use crate::{ClientId, Endpoints, SpotifyError, Tokens};
@@ -32,17 +34,12 @@ struct Session {
     client: ClientId,
     tokens: watch::Sender<Tokens>,
     refreshing: Mutex<()>,
-    blocked: StdMutex<Option<Block>>,
+    /// Spotify asked to wait, so it is left alone until then.
+    blocked: StdMutex<Option<Instant>>,
+    quota: Quota,
     /// The ID of the account, once it was needed.
     account: OnceCell<String>,
     stations: Stations,
-}
-
-/// Spotify asked to wait, so it is left alone until then.
-#[derive(Debug, Clone, Copy)]
-struct Block {
-    until: Instant,
-    reason: fn(Duration) -> SpotifyError,
 }
 
 pub(crate) struct Call {
@@ -79,11 +76,13 @@ impl Call {
 }
 
 impl Spotify {
+    /// `quota` belongs to all accounts of the same `client`.
     pub fn new(
         http: reqwest::Client,
         endpoints: Endpoints,
         client: ClientId,
         tokens: Tokens,
+        quota: Quota,
     ) -> Self {
         Self(Arc::new(Session {
             http,
@@ -92,6 +91,7 @@ impl Spotify {
             tokens: watch::Sender::new(tokens),
             refreshing: Mutex::new(()),
             blocked: StdMutex::new(None),
+            quota,
             account: OnceCell::new(),
             stations: Stations::default(),
         }))
@@ -108,6 +108,20 @@ impl Spotify {
 
     pub(crate) fn stations(&self) -> &Stations {
         &self.0.stations
+    }
+
+    /// Whether Spotify refuses for now to tell what plays.
+    pub fn hides_playback(&self) -> bool {
+        self.refuses(PLAYBACK)
+    }
+
+    /// Whether Spotify refuses for now to tell how loud every device is.
+    pub fn hides_volumes(&self) -> bool {
+        self.refuses(PLAYBACK) || self.refuses(DEVICES)
+    }
+
+    fn refuses(&self, path: &str) -> bool {
+        self.0.quota.left(&kind(&Method::GET, path)).is_some()
     }
 
     /// Whether both came from the same login.
@@ -142,8 +156,12 @@ impl Spotify {
         let mut access = self.access(None).await?;
         let mut renewed = false;
         let mut pauses = PAUSES.into_iter();
+        let kind = kind(&call.method, &call.path);
         loop {
             session.wait_if_blocked().await?;
+            if let Some(left) = session.quota.left(&kind) {
+                return Err(SpotifyError::QuotaExceeded(left));
+            }
             let response = session.request(&call, &access).await?;
             if response.status() == StatusCode::UNAUTHORIZED && !renewed {
                 renewed = true;
@@ -154,7 +172,11 @@ impl Spotify {
                 Ok(response) => return Ok(response),
                 Err(error) => error,
             };
-            session.block(&error);
+            match &error {
+                SpotifyError::RateLimited(wait) => session.block(*wait),
+                SpotifyError::QuotaExceeded(wait) => session.quota.use_up(&kind, *wait),
+                _ => {}
+            }
             let Some(pause) = pauses.next() else {
                 return Err(error);
             };
@@ -224,40 +246,30 @@ impl Session {
     }
 
     /// Remembers how long Spotify wants to be left alone. A shorter wait does not end a longer one.
-    fn block(&self, error: &SpotifyError) {
-        let (wait, reason): (_, fn(Duration) -> SpotifyError) = match error {
-            SpotifyError::RateLimited(wait) => (*wait, SpotifyError::RateLimited),
-            SpotifyError::QuotaExceeded(wait) => (*wait, SpotifyError::QuotaExceeded),
-            _ => return,
-        };
-        let Some(until) = Instant::now().checked_add(wait) else {
-            return;
-        };
+    fn block(&self, wait: Duration) {
+        let until = Instant::now().checked_add(wait);
         let mut blocked = self.blocked();
-        if blocked.is_none_or(|block| block.until < until) {
-            *blocked = Some(Block { until, reason });
-        }
+        *blocked = (*blocked).max(until);
     }
 
     /// Waits out a short pause and fails for a long one.
     async fn wait_if_blocked(&self) -> Result<(), SpotifyError> {
         loop {
-            let Some(Block { until, reason }) = *self.blocked() else {
-                return Ok(());
-            };
-            let left = until.saturating_duration_since(Instant::now());
+            let until = *self.blocked();
+            let left = until.map_or(Duration::ZERO, |until| {
+                until.saturating_duration_since(Instant::now())
+            });
             if left.is_zero() {
                 return Ok(());
             }
-            let error = reason(left);
-            if left > LONGEST_WAIT || matches!(error, SpotifyError::QuotaExceeded(_)) {
-                return Err(error);
+            if left > LONGEST_WAIT {
+                return Err(SpotifyError::RateLimited(left));
             }
             sleep(left).await;
         }
     }
 
-    fn blocked(&self) -> MutexGuard<'_, Option<Block>> {
+    fn blocked(&self) -> MutexGuard<'_, Option<Instant>> {
         self.blocked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

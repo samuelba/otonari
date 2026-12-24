@@ -74,6 +74,10 @@ pub struct World {
     pub ended: Vec<String>,
     /// People Spotify answers nothing about devices.
     pub forbidden: Vec<String>,
+    /// Paths that Spotify has no allowance left for.
+    pub used_up: Vec<&'static str>,
+    /// Whose account was used to read what, in order.
+    pub asked: Vec<String>,
     /// People who are logged in on the phone.
     pub on_phone: Vec<String>,
     pub phone_volume: u8,
@@ -484,6 +488,12 @@ async fn spotify(State(world): State<Shared>, request: Request) -> Response<Body
             return Response::new(Body::from(json!({"snapshot_id": "v2"}).to_string()));
         }
         return Response::builder().status(204).body(Body::empty()).unwrap();
+    }
+    world.asked.push(format!("{person}: {path}"));
+    if world.used_up.contains(&path.as_str()) {
+        let answer = Response::builder().status(429).header("Retry-After", 2600);
+        let reason = json!({"error": {"reason": "QUOTA_EXCEEDED"}});
+        return answer.body(Body::from(reason.to_string())).unwrap();
     }
     let volume = world.phone_volume;
     let device = |id: &str, name: &str| json!({"id": id, "name": name, "volume_percent": volume});

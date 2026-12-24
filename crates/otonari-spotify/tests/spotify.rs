@@ -13,7 +13,7 @@ use otonari_core::{
     DeviceId, Edit, MediaList, MediaUri, Mood, Period, PlaylistChange, Repeat, SearchResults,
     Status, Step, Volume,
 };
-use otonari_spotify::{Endpoints, Login, Spotify, SpotifyError, Start, Tokens};
+use otonari_spotify::{Endpoints, Login, Quota, Spotify, SpotifyError, Start, Tokens};
 use serde_json::{Value, json};
 
 const CLIENT: &str = "0123456789abcdef0123456789abcdef";
@@ -163,7 +163,13 @@ fn tokens(access: &str, access_until: u64) -> Tokens {
 async fn start_with(tokens: Tokens) -> (Spotify, Shared) {
     let (endpoints, fake) = serve().await;
     let client = CLIENT.parse().unwrap();
-    let spotify = Spotify::new(reqwest::Client::new(), endpoints, client, tokens);
+    let spotify = Spotify::new(
+        reqwest::Client::new(),
+        endpoints,
+        client,
+        tokens,
+        Quota::default(),
+    );
     (spotify, fake)
 }
 
@@ -352,6 +358,57 @@ async fn a_used_up_allowance_is_left_alone() {
         assert!(matches!(error, SpotifyError::QuotaExceeded(wait) if wait.as_secs() >= 59));
     }
     assert_eq!(log(&fake).len(), 1);
+}
+
+#[tokio::test]
+async fn a_used_up_allowance_stops_only_what_it_is_for() {
+    let playlist = json!({"items": []});
+    let (one, other) = (id('a'), id('b'));
+    let (spotify, fake) = start(&[("/me", json!({"id": "me"})), ("/me/playlists", playlist)]).await;
+    let quota = json!({"error": {"reason": "QUOTA_EXCEEDED"}});
+    fake.lock().unwrap().failures = vec![(429, 60, quota.clone())];
+    spotify.account().await.unwrap_err();
+    spotify.playlists(0).await.unwrap();
+
+    fake.lock().unwrap().failures = vec![(429, 60, quota)];
+    let album = |id: &str| format!("spotify:album:{id}").parse::<MediaUri>().unwrap();
+    spotify.tracks(&album(&one), 0).await.unwrap_err();
+    let asked = log(&fake).len();
+    let error = spotify.tracks(&album(&other), 0).await.unwrap_err();
+    assert!(matches!(error, SpotifyError::QuotaExceeded(_)), "{error}");
+    assert_eq!(log(&fake).len(), asked, "another album is no other request");
+}
+
+#[tokio::test]
+async fn a_used_up_allowance_is_known_to_all_accounts_and_later() {
+    let (endpoints, fake) = serve().await;
+    let quota = Quota::default();
+    let open = |quota: &Quota| {
+        let http = reqwest::Client::new();
+        let tokens = tokens("access-0", FRESH);
+        let client = CLIENT.parse().unwrap();
+        Spotify::new(http, endpoints.clone(), client, tokens, quota.clone())
+    };
+    let (sam, kids) = (open(&quota), open(&quota));
+    let mut changes = quota.changes();
+    let used_up = json!({"error": {"reason": "QUOTA_EXCEEDED"}});
+    fake.lock().unwrap().failures = vec![(429, 2600, used_up)];
+    sam.account().await.unwrap_err();
+    kids.account().await.unwrap_err();
+
+    assert!(changes.has_changed().unwrap());
+    let stored = serde_json::to_string(&*changes.borrow_and_update()).unwrap();
+    let restored = Quota::new(serde_json::from_str(&stored).unwrap());
+    let error = open(&restored).account().await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Spotify is taking a break, back in 44 min"
+    );
+    assert_eq!(log(&fake).len(), 1);
+
+    quota.forget();
+    fake.lock().unwrap().answers = BTreeMap::from([("/me", json!({"id": "me"}))]);
+    sam.account().await.unwrap();
 }
 
 #[tokio::test]

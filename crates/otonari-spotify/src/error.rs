@@ -20,8 +20,8 @@ pub enum SpotifyError {
     WrongLogin,
     #[error("too many requests, Spotify asks to wait {} s", .0.as_secs())]
     RateLimited(Duration),
-    /// The client ID has used up its allowance. Asking again makes it worse.
-    #[error("the Spotify allowance is used up, try again in {} s", .0.as_secs())]
+    /// The allowance for this kind of request is used up. Asking again makes it worse.
+    #[error("Spotify is taking a break, back in {}", span(*.0))]
     QuotaExceeded(Duration),
     /// Its own playlists, and those that are private to somebody else.
     #[error("Spotify does not show apps what is in this playlist. It may still play")]
@@ -67,6 +67,16 @@ struct Reason {
     reason: String,
 }
 
+/// Rounded up, so that nobody comes back too early.
+fn span(wait: Duration) -> String {
+    let seconds = wait.as_secs();
+    match seconds.div_ceil(60) {
+        0 | 1 => format!("{} s", seconds.max(1)),
+        minutes @ 2..=90 => format!("{minutes} min"),
+        minutes => format!("{} h", minutes.div_ceil(60)),
+    }
+}
+
 const DEFAULT_WAIT: Duration = Duration::from_secs(5);
 
 /// Passes a success on and explains anything else.
@@ -96,4 +106,18 @@ pub(crate) async fn check(response: Response) -> Result<Response, SpotifyError> 
             message: if message.is_empty() { reason } else { message },
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_break_is_told_in_words() {
+        let told = |seconds| SpotifyError::QuotaExceeded(Duration::from_secs(seconds)).to_string();
+        assert_eq!(told(0), "Spotify is taking a break, back in 1 s");
+        assert_eq!(told(60), "Spotify is taking a break, back in 60 s");
+        assert_eq!(told(2593), "Spotify is taking a break, back in 44 min");
+        assert_eq!(told(68_000), "Spotify is taking a break, back in 19 h");
+    }
 }

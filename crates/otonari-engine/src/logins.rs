@@ -211,7 +211,13 @@ impl Shared {
     }
 
     fn open(&self, client: ClientId, tokens: Tokens) -> Spotify {
-        Spotify::new(self.http.clone(), self.endpoints.clone(), client, tokens)
+        Spotify::new(
+            self.http.clone(),
+            self.endpoints.clone(),
+            client,
+            tokens,
+            self.quota.clone(),
+        )
     }
 
     fn keep(self: &Arc<Self>, id: ProfileId, spotify: Spotify) -> LoggedIn {

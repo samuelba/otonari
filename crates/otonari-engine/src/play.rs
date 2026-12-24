@@ -173,6 +173,9 @@ impl Shared {
             }
             OutputId::Connect(device) => {
                 let result = self.on_connect(&output, device, command.action()).await;
+                if result.is_ok() {
+                    self.foresee_connect(&output, device, command.action());
+                }
                 self.look.notify_one();
                 result
             }
@@ -629,7 +632,7 @@ impl Shared {
 
     /// Whose account to play from on `device`: `wanted`, its owner, or the only one that is logged in
     /// there. Any other account cannot see the device.
-    fn connect_profile(
+    pub fn connect_profile(
         &self,
         output: &Output,
         device: &DeviceId,

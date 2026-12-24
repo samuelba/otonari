@@ -104,3 +104,24 @@ test("what does not exist is not found", async ({ page }) => {
     await expect(page.getByText("There is nothing here")).toBeVisible();
   }
 });
+
+test("the first page says once that Spotify takes a break", async ({ page }) => {
+  await household(page);
+  const error = "Spotify is taking a break, back in 43 min";
+  let refused = ["playlists", "recent_tracks", "top_artists"];
+  await page.route("**/api/ask", (route) =>
+    refused.includes(route.request().postDataJSON().query.ask)
+      ? route.fulfill({ status: 502, json: { error } })
+      : route.fallback(),
+  );
+  await page.goto("/");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { name: "Played the most" })).toBeVisible();
+  await expect(main.getByRole("alert")).toHaveCount(1);
+  await expect(main.getByRole("alert")).toContainText(error);
+  await expect(main.getByRole("heading", { name: "Favourite artists" })).toHaveCount(0);
+  refused = [];
+  await main.getByRole("button", { name: "Try again" }).click();
+  await expect(main.getByRole("heading", { name: "Favourite artists" })).toBeVisible();
+  await expect(main.getByRole("alert")).toHaveCount(0);
+});

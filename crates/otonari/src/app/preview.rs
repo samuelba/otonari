@@ -537,6 +537,29 @@ fn a_queue_can_be_asked_for_again() {
 }
 
 #[test]
+fn the_first_page_says_once_what_went_wrong() {
+    use otonari_core::client::HOME;
+
+    let mut app = on(Page::Home, Scheme::Dark, DESKTOP);
+    let alex: otonari_core::ProfileId = "alex".parse().unwrap();
+    let later = u64::MAX / 2;
+    for shelf in HOME {
+        app.shelves.open(&alex, &shelf, later);
+        let error = Err("Spotify is taking a break, back in 43 min".to_owned());
+        app.shelves.loaded(&alex, &shelf, 0, error, later);
+    }
+    let messages = draw(&mut app, "home-break", Some("Try again"));
+    assert!(matches!(messages.as_slice(), [Message::Go(Page::Home)]));
+    let _one_at_a_time = RENDERER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut window = Simulator::with_size(super::widget::settings(), app.size, app.view());
+    for shown in ["Jump back in", "Playlists", "Played the most"] {
+        assert!(window.find(shown).is_ok(), "{shown} is kept");
+    }
+}
+
+#[test]
 fn an_empty_household_explains_itself() {
     let mut app = demo(Scheme::Dark, DESKTOP);
     app.state = State::default();
