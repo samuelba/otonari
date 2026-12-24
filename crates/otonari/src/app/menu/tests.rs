@@ -4,7 +4,7 @@ use otonari_core::{MediaList, PlaylistName};
 use otonari_design::Scheme;
 
 use super::super::preview::{RENDERER, demo, draw, paint, playlists, uri};
-use super::super::widget;
+use super::super::{art, widget};
 use super::*;
 
 const DESKTOP: iced::Size = iced::Size::new(1280.0, 820.0);
@@ -125,6 +125,23 @@ fn the_menu_stays_inside_the_window() {
         last.as_slice(),
         [Message::Menu(Pick::Choose(Choice::Share))]
     ));
+}
+
+#[test]
+fn the_menu_has_a_cover_even_when_the_page_does_not_show_it() {
+    let cover = Some("cover-99".to_owned());
+    let mut song = Subject::entry(&own());
+    song.uri = uri("track", 99);
+    song.art_url = cover.clone();
+    let mut playlist = Subject::entry(&own());
+    playlist.art_url = cover;
+    for (subject, size) in [(song, art::Size::Row), (playlist, art::Size::Card)] {
+        let mut app = on(Page::Library(Shelf::Liked), DESKTOP);
+        let key = ("cover-99".to_owned(), size);
+        assert!(!app.pictures().contains(&key));
+        let _ = app.update(Message::Offer(Box::new(subject), Point::ORIGIN));
+        assert!(app.pictures().contains(&key));
+    }
 }
 
 #[test]

@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use iced::Color;
 use iced::widget::image::Handle;
+use otonari_core::MediaKind;
 
 use crate::link::Link;
 
@@ -18,6 +19,14 @@ pub enum Size {
 }
 
 impl Size {
+    /// The size that lists already show such a thing in.
+    pub const fn listed(kind: MediaKind) -> Self {
+        match kind {
+            MediaKind::Track | MediaKind::Episode => Self::Row,
+            _ => Self::Card,
+        }
+    }
+
     const fn pixels(self) -> u32 {
         match self {
             Self::Row => 96,

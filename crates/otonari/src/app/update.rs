@@ -637,6 +637,11 @@ impl App {
         if let (Page::Queue | Page::Playing, Some((_, Ok(queue)))) = (&self.page, &self.queue) {
             urls.extend(queue.items.iter().map(|item| (item.art_url.as_ref(), Row)));
         }
+        if let Some((menu, _)) = &self.menu {
+            let subject = &menu.subject;
+            let size = art::Size::listed(subject.uri.kind());
+            urls.push((subject.art_url.as_ref(), size));
+        }
         let urls = urls.into_iter();
         urls.filter_map(|(url, size)| Some((url?.clone(), size)))
             .collect()

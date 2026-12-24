@@ -14,7 +14,8 @@ use super::View;
 
 const WIDTH: f32 = 288.0;
 const ROW: f32 = 36.0;
-const HEAD: f32 = 56.0;
+const COVER: f32 = 44.0;
+const HEAD: f32 = COVER + 2.0 * gap::S;
 /// Longer lists scroll.
 const LONGEST: f32 = 320.0;
 
@@ -62,14 +63,24 @@ impl App {
             Stage::Delete => self.deletion(),
         };
         let subject = &menu.subject;
-        let names = WIDTH - 2.0 * gap::M;
+        let kind = subject.uri.kind();
+        let picture = self
+            .covers
+            .get(subject.art_url.as_ref(), art::Size::listed(kind));
+        let picture = picture.map(|picture| picture.handle.clone());
+        let names = WIDTH - COVER - 3.0 * gap::M;
         let title = widget::shorten(&subject.title, names, 14.0);
         let subtitle = widget::shorten(&subject.subtitle, names, 13.0);
-        let head = column![
-            widget::styled_line(title, 14.0, look.text, widget::SEMIBOLD),
-            widget::line(subtitle, 13.0, look.muted)
+        let head = row![
+            widget::cover(picture, COVER, kind == MediaKind::Artist, look),
+            column![
+                widget::styled_line(title, 14.0, look.text, widget::SEMIBOLD),
+                widget::line(subtitle, 13.0, look.muted)
+            ]
+            .spacing(2)
         ]
-        .spacing(2);
+        .spacing(gap::M)
+        .align_y(Alignment::Center);
         let head = container(head).height(HEAD).padding([gap::S, gap::S]);
         let card = container(column![head, content])
             .width(WIDTH)
