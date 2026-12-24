@@ -102,8 +102,10 @@ impl Spotify {
     pub async fn mood(&self, mood: Mood, offset: u32) -> Result<Page<Entry>, SpotifyError> {
         let (text, known) = sources(mood);
         let known = if offset == 0 { known } else { &[] };
-        let (known, found) =
-            tokio::join!(self.by_spotify(known), self.playlists_about(text, offset));
+        let (known, found) = tokio::join!(
+            self.all_by_spotify(known),
+            self.playlists_about(text, offset)
+        );
         let found = found?;
         let is_new = |entry: &Entry| known.iter().all(|known| known.uri != entry.uri);
         let found_items = found.items.into_iter().filter(is_new);
@@ -112,32 +114,36 @@ impl Spotify {
     }
 
     /// Playlists of Spotify's own, without those that are gone.
-    async fn by_spotify(&self, ids: &[&str]) -> Vec<Entry> {
+    async fn all_by_spotify(&self, ids: &[&'static str]) -> Vec<Entry> {
         let mut asked = JoinSet::new();
-        for (place, id) in ids.iter().enumerate() {
+        for (place, &id) in ids.iter().enumerate() {
             let Ok(uri) = format!("spotify:playlist:{id}").parse::<MediaUri>() else {
                 continue;
             };
             let spotify = self.clone();
             asked.spawn(async move {
-                let shared = spotify.shared(&uri).await;
-                let shared = shared
-                    .inspect_err(|error| tracing::warn!(%uri, %error, "a playlist is left out"))
+                let entry = spotify.by_spotify(uri).await;
+                let entry = entry
+                    .inspect_err(|error| tracing::warn!(id, %error, "a playlist is left out"))
                     .ok()?;
-                let entry = Entry {
-                    uri,
-                    title: shared.title,
-                    subtitle: "Spotify".into(),
-                    art_url: shared.thumbnail_url,
-                    can_change: false,
-                    is_own: Some(false),
-                };
                 Some((place, entry))
             });
         }
         let mut found: Vec<_> = asked.join_all().await.into_iter().flatten().collect();
         found.sort_by_key(|(place, _)| *place);
         found.into_iter().map(|(_, entry)| entry).collect()
+    }
+
+    pub(crate) async fn by_spotify(&self, uri: MediaUri) -> Result<Entry, SpotifyError> {
+        let shared = self.shared(&uri).await?;
+        Ok(Entry {
+            uri,
+            title: shared.title,
+            subtitle: "Spotify".into(),
+            art_url: shared.thumbnail_url,
+            can_change: false,
+            is_own: Some(false),
+        })
     }
 
     pub(crate) async fn playlists_about(

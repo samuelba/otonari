@@ -7,17 +7,65 @@ use leptos::task::spawn_local;
 use otonari_core::api::{Ask, ChangePlaylist, PlaylistVersion, Save};
 use otonari_core::client::{Shelf, Shelves};
 use otonari_core::{
-    Action, Answer, MediaKind, MediaUri, OutputId, PlaylistChange, ProfileId, Query, Queue,
+    Action, Answer, Entry, MediaKind, MediaUri, OutputId, PlaylistChange, ProfileId, Query, Queue,
 };
 
 use super::App;
-use crate::api;
+use crate::{api, prefs};
 
 const TYPING: std::time::Duration = std::time::Duration::from_millis(300);
 
 impl App {
     pub(super) async fn ask(self, profile: ProfileId, query: Query) -> Result<Answer, String> {
         self.noted(api::post("/api/ask", &Ask { profile, query }).await)
+    }
+
+    /// Keeps the title of `entry` for its page.
+    pub fn remember(self, entry: &Entry) {
+        if let Some(viewer) = self.viewer.get_untracked() {
+            prefs::remember(&viewer, entry);
+        }
+    }
+
+    pub fn recall(self, uri: &MediaUri) -> Option<Entry> {
+        self.source.track();
+        prefs::recall(&self.viewer.get()?, uri)
+    }
+
+    /// Finds out the name of `media` and whose it is, unless this browser remembers it. In an
+    /// effect, again for each person and login.
+    pub fn look_up_name(self, media: MediaUri) {
+        self.source.track();
+        let viewer = self.viewer.get();
+        let is_unknown = |viewer: &ProfileId| prefs::recall(viewer, &media).is_none();
+        let Some(viewer) = viewer.filter(is_unknown) else {
+            return;
+        };
+        spawn_local(async move {
+            let text = String::from(media);
+            let answer = self
+                .ask(viewer.clone(), Query::Search { text, offset: 0 })
+                .await;
+            // The page works without a name.
+            let Ok(Answer::Found(found)) = answer else {
+                return;
+            };
+            let songs = found.tracks.into_iter().filter_map(|song| {
+                Some(Entry {
+                    uri: song.uri?,
+                    title: song.title,
+                    subtitle: song.artist,
+                    art_url: song.art_url,
+                    can_change: false,
+                    is_own: None,
+                })
+            });
+            let entries = [found.albums, found.artists, found.playlists];
+            for entry in entries.into_iter().flatten().chain(songs) {
+                prefs::remember(&viewer, &entry);
+            }
+            self.names_found.update(|count| *count += 1);
+        });
     }
 
     /// Loads `shelf` unless it was just loaded. In an effect, again after each login and whenever a

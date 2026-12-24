@@ -46,10 +46,16 @@ impl Spotify {
         self.fetch(Call::get("/me")).await
     }
 
-    /// The ten best matches of each kind, starting at `offset`.
+    /// The ten best matches of each kind, starting at `offset`. For a link or a URI: only that.
     pub async fn search(&self, text: &str, offset: u32) -> Result<SearchResults, SpotifyError> {
         if text.trim().is_empty() {
             return Ok(SearchResults::default());
+        }
+        if let Ok(media) = text.trim().parse() {
+            return match offset {
+                0 => self.look_up(&media).await,
+                _ => Ok(SearchResults::default()),
+            };
         }
         let call = Call::get("/search")
             .query("q", text)
@@ -72,6 +78,51 @@ impl Spotify {
                 paging.page(playlist).items
             }),
         })
+    }
+
+    /// What is known about `media`. Nothing if it does not exist.
+    async fn look_up(&self, media: &MediaUri) -> Result<SearchResults, SpotifyError> {
+        let kind = media.kind();
+        if kind == MediaKind::Show {
+            return Err(SpotifyError::Unsupported(kind));
+        }
+        let call = Call::get(format!("/{}s/{}", kind.as_str(), media.id()));
+        let mut found = SearchResults::default();
+        let looked = async {
+            match kind {
+                MediaKind::Track | MediaKind::Episode => {
+                    found.tracks.push(self.fetch::<Track>(call).await?.item());
+                }
+                MediaKind::Playlist => found.playlists.push(self.playlist(media, call).await?),
+                MediaKind::Artist => found
+                    .artists
+                    .push(self.fetch::<Collection>(call).await?.entry()),
+                _ => found
+                    .albums
+                    .push(self.fetch::<Collection>(call).await?.entry()),
+            }
+            Ok(())
+        };
+        match looked.await {
+            Err(SpotifyError::Refused { status: 404, .. }) => Ok(SearchResults::default()),
+            looked => looked.map(|()| found),
+        }
+    }
+
+    /// Asks where links lead when Spotify hides it, as it does with some of its own.
+    async fn playlist(&self, uri: &MediaUri, call: Call) -> Result<Entry, SpotifyError> {
+        let call = call.query("fields", "uri,name,images,owner,collaborative");
+        let (playlist, account) = tokio::join!(self.fetch::<Collection>(call), self.account_id());
+        match playlist {
+            Ok(playlist) => Ok(playlist.entry_for(account.ok())),
+            Err(SpotifyError::Refused { status: 404, .. }) => {
+                let shared = self.by_spotify(uri.clone()).await?;
+                // Private ones may be hidden as well.
+                let subtitle = String::new();
+                Ok(Entry { subtitle, ..shared })
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn liked_tracks(&self, offset: u32) -> Result<Page<Item>, SpotifyError> {

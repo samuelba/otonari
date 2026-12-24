@@ -1,6 +1,6 @@
 // What can be done with a song, an album or a playlist, besides playing it.
 import { expect, test } from "@playwright/test";
-import { household, playlists, songs, uri } from "./household.js";
+import { household, playlists, snapshot, songs, uri } from "./household.js";
 
 const PHONE = { width: 390, height: 844 };
 const page_of = (kind, n) => `/${kind}/${uri(kind, n).split(":")[2]}`;
@@ -86,8 +86,88 @@ test("a playlist gets another name on its card", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Monday Fast" })).toBeVisible();
 });
 
+test("a playlist opened from a link has a name and knows whose it is", async ({ page }) => {
+  await household(page);
+  await page.goto(page_of("playlist", 1));
+  await expect(page.getByRole("heading", { name: "Sunday Slow" })).toBeVisible();
+  await page.getByRole("button", { name: "More for Sunday Slow" }).click();
+  await expect(menu(page).getByRole("button", { name: "Rename…" })).toBeVisible();
+});
+
+// `Sunday Slow` is in both libraries, but only Alex owns it.
+const share = (page) =>
+  page.route("**/api/ask", (route) => {
+    const { profile, query } = route.request().postDataJSON();
+    const entry = { ...playlists[0], can_change: false, is_own: false };
+    const answers = {
+      search: { found: { tracks: [], albums: [], artists: [], playlists: [entry] } },
+      playlists: { entries: { items: [entry], next: null } },
+    };
+    const answer = profile === "kids" && answers[query.ask];
+    return answer ? route.fulfill({ json: answer }) : route.fallback();
+  });
+const listen_as = (page, name) => page.getByRole("group", { name: "Library of" }).getByRole("button", { name }).click();
+const expect_own = async (page, isOwn) => {
+  await page.getByRole("button", { name: "More for Sunday Slow" }).click();
+  await expect(menu(page).getByRole("button", { name: "Add to the queue" })).toBeVisible();
+  for (const name of [/^Rename/, /^Delete/]) {
+    await expect(menu(page).getByRole("button", { name })).toHaveCount(isOwn ? 1 : 0);
+  }
+  await page.keyboard.press("Escape");
+};
+
+test("the page of a playlist knows whose it is after switching people", async ({ page }) => {
+  await household(page);
+  await share(page);
+  await page.goto("/library/playlists");
+  await page.getByRole("link", { name: /Sunday Slow/ }).click();
+  await expect_own(page, true);
+  await listen_as(page, "Kids");
+  await expect_own(page, false);
+  await listen_as(page, "Alex");
+  await expect_own(page, true);
+});
+
+test("the card of a playlist knows whose it is after switching people", async ({ page }) => {
+  await household(page);
+  await share(page);
+  await page.goto("/library/playlists");
+  await listen_as(page, "Kids");
+  await expect(page.getByRole("link", { name: /Cooking/ })).toHaveCount(0);
+  await listen_as(page, "Alex");
+  await expect(page.getByRole("link", { name: /Cooking/ })).toBeVisible();
+  await expect_own(page, true);
+  // Both lists are known now, so one follows the other at once.
+  await listen_as(page, "Kids");
+  await expect(page.getByRole("link", { name: /Cooking/ })).toHaveCount(0);
+  await expect_own(page, false);
+  await page.getByRole("link", { name: /Sunday Slow/ }).click();
+  await expect_own(page, false);
+});
+
+test("a playlist is looked up again after a login to another account", async ({ page }) => {
+  const { tell } = await household(page);
+  await page.goto("/library/playlists");
+  await page.getByRole("link", { name: /Sunday Slow/ }).click();
+  await expect_own(page, true);
+  await page.route("**/api/ask", (route) => {
+    const { query } = route.request().postDataJSON();
+    if (query.ask !== "search") return route.fallback();
+    const entry = { ...playlists[0], can_change: false, is_own: false };
+    return route.fulfill({ json: { found: { tracks: [], albums: [], artists: [], playlists: [entry] } } });
+  });
+  const { profiles } = snapshot();
+  const asked = page.waitForResponse((answer) => answer.request().postData()?.includes('"search"') ?? false);
+  tell({ event: "profiles_changed", profiles: profiles.map((one) => ({ ...one, login_until: one.login_until + 9 })) });
+  await asked;
+  await expect_own(page, false);
+});
+
 test("a playlist without a known name asks for one before it is copied", async ({ page }) => {
   const { sent } = await household(page);
+  await page.route("**/api/ask", (route) =>
+    route.request().postDataJSON().query.ask === "search" ? route.fulfill({ status: 502, json: { error: "no" } }) : route.fallback(),
+  );
   await page.goto(page_of("playlist", 1));
   await page.getByRole("button", { name: "More for Playlist" }).click();
   await choose(page, "Save a copy");

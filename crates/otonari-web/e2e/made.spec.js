@@ -1,6 +1,6 @@
 // Mixes and moods, which Otonari puts together itself.
 import { expect, test } from "@playwright/test";
-import { household, songs } from "./household.js";
+import { artists, household, songs } from "./household.js";
 
 const asked = (page) => {
   const queries = [];
@@ -66,6 +66,23 @@ test("a station has its name before it is made", async ({ page }) => {
   await page.locator("section", { hasText: "Stations" }).getByRole("link", { name: /Slow Tram Home/ }).click();
   await expect(page.getByRole("heading", { name: "Slow Tram Home" })).toBeVisible();
   await expect(page.getByRole("main").getByText("too few playlists")).toBeVisible();
+});
+
+test("a station from a link is only kept once its name is known", async ({ page }) => {
+  await household(page);
+  let answer;
+  const wait = new Promise((resolve) => (answer = resolve));
+  await page.route("**/api/ask", async (route) => {
+    if (route.request().postDataJSON().query.ask === "search") await wait;
+    return route.fallback();
+  });
+  await page.goto(`/station/artist/${artists[0].uri.split(":")[2]}`);
+  const keep = page.getByRole("button", { name: "Save as a playlist" });
+  await expect(keep).toBeDisabled();
+  await expect(page.getByRole("heading", { name: "Station", exact: true })).toBeVisible();
+  answer();
+  await expect(page.getByRole("heading", { name: artists[0].title })).toBeVisible();
+  await expect(keep).toBeEnabled();
 });
 
 test("a mood shows playlists, each once", async ({ page }) => {

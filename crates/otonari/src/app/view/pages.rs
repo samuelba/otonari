@@ -200,12 +200,15 @@ impl App {
         if self.viewer().is_none() {
             return self.nobody();
         }
-        let field = text_input("Songs, artists, albums, playlists", &self.search.text)
-            .id(SEARCH)
-            .on_input(Message::Search)
-            .size(16)
-            .padding([gap::M, gap::L])
-            .style(move |_, status| look.input(status));
+        let field = text_input(
+            "Songs, artists, albums, playlists or a link",
+            &self.search.text,
+        )
+        .id(SEARCH)
+        .on_input(Message::Search)
+        .size(16)
+        .padding([gap::M, gap::L])
+        .style(move |_, status| look.input(status));
         let mut page = column![field].spacing(gap::XL);
         if let Some(error) = &self.search.error {
             let again = Message::Search(self.search.text.clone());

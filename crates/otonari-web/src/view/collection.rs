@@ -11,7 +11,6 @@ use super::menu::MoreButton;
 use super::people::ForViewer;
 use crate::app::{App, use_app};
 use crate::icon::{Glyph, Icon};
-use crate::prefs;
 use crate::widget::{Cover, IconButton, kind_name, name_of};
 
 #[component]
@@ -38,7 +37,7 @@ pub fn Collection() -> impl IntoView {
 
 /// Its name and cover. After following a link from elsewhere only its tracks tell, if at all.
 fn about(app: App, uri: &MediaUri) -> Entry {
-    let known = prefs::recall(uri);
+    let known = app.recall(uri);
     known.unwrap_or_else(|| {
         let viewer = app.viewer.get();
         let first = app.shelves.with(|shelves| {
@@ -91,6 +90,10 @@ pub fn Head(
 #[component]
 fn Known(uri: MediaUri) -> impl IntoView {
     let app = use_app();
+    Effect::new({
+        let uri = uri.clone();
+        move |_| app.look_up_name(uri.clone())
+    });
     let is_artist = uri.kind() == MediaKind::Artist;
     let shelf = Shelf::of(&uri);
     let entry = {
@@ -98,6 +101,7 @@ fn Known(uri: MediaUri) -> impl IntoView {
         Memo::new(move |_| {
             // It may have got another name.
             app.library_changes.track();
+            app.names_found.track();
             about(app, &uri)
         })
     };

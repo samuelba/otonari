@@ -1,6 +1,6 @@
 // Against a household that does not exist: what the app shows and what it asks the server for.
 import { expect, test } from "@playwright/test";
-import { household, snapshot, songs, uri } from "./household.js";
+import { artists, household, snapshot, songs, uri } from "./household.js";
 
 const PHONE = { width: 390, height: 844 };
 const TABLET = { width: 820, height: 1180 };
@@ -29,6 +29,7 @@ for (const [device, viewport] of Object.entries({ PHONE, TABLET, DESKTOP })) {
       [`/artist/${uri("artist", 1).split(":")[2]}`, "Thin Walls"],
       ["/mix/weeks", "Slow Tram Home"],
       ["/mood/road_trip", "Sunday Slow"],
+      [`/station/artist/${uri("artist", 1).split(":")[2]}`, artists[0].title],
       [`/station/track/${uri("track", 2).split(":")[2]}`, "Harbour Choir"],
       ["/rooms", "Study"],
       ["/queue", "In Living Room"],

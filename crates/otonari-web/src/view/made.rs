@@ -13,7 +13,6 @@ use super::lists::Contents;
 use super::people::ForViewer;
 use crate::app::{App, use_app};
 use crate::icon::{Glyph, Icon};
-use crate::prefs;
 use crate::widget::{self, Cover, PlayButton};
 
 fn href(shelf: &Shelf) -> Option<String> {
@@ -58,7 +57,8 @@ fn made(app: App, shelf: &Shelf) -> Option<Made> {
 
 /// After following a link from elsewhere, its first song tells the name.
 fn station(app: App, of: &MediaUri) -> Made {
-    if let Some(known) = prefs::recall(of) {
+    app.names_found.track();
+    if let Some(known) = app.recall(of) {
         return Made::station(of.clone(), known.title, known.subtitle, known.art_url);
     }
     let viewer = app.viewer.get();
@@ -68,7 +68,7 @@ fn station(app: App, of: &MediaUri) -> Made {
     let song = first.filter(|song| song.uri.as_ref() == Some(of)).cloned();
     match song {
         Some(song) => Made::station(of.clone(), song.title, song.artist, song.art_url),
-        None => Made::station(of.clone(), "Station".into(), String::new(), None),
+        None => Made::station(of.clone(), String::new(), String::new(), None),
     }
 }
 
@@ -98,12 +98,26 @@ pub fn MadePage(kind: &'static str) -> impl IntoView {
 #[component]
 fn Known(shelf: Shelf) -> impl IntoView {
     let app = use_app();
+    if let Shelf::Station(of) = &shelf {
+        let of = of.clone();
+        Effect::new(move |_| app.look_up_name(of.clone()));
+    }
     let is_mood = matches!(shelf, Shelf::Mood(_));
     let shelf = StoredValue::new(shelf);
     let made = Memo::new(move |_| shelf.with_value(|shelf| made(app, shelf)));
     let read = move |read: fn(&Made) -> String| {
         Signal::derive(move || made.with(|made| made.as_ref().map(read).unwrap_or_default()))
     };
+    let title = read(|made| made.title.clone());
+    let heading = Signal::derive(move || {
+        let title = title.get();
+        if title.is_empty() {
+            "Station".to_owned()
+        } else {
+            title
+        }
+    });
+    let is_busy = move || title.read().is_empty() || app.keeping.with(Option::is_some);
     let can_play = Memo::new(move |_| shelf.with_value(|shelf| has_songs(app, shelf)));
     let keep = move |_| {
         if let Some(made) = made.get_untracked() {
@@ -116,7 +130,7 @@ fn Known(shelf: Shelf) -> impl IntoView {
                 <button type="button" class="primary" on:click=move |_| app.play_all(shelf.get_value())>
                     <Glyph icon=Icon::Play/>"Play"
                 </button>
-                <button type="button" class="secondary" disabled=move || app.keeping.with(Option::is_some) on:click=keep>
+                <button type="button" class="secondary" disabled=is_busy on:click=keep>
                     <Glyph icon=Icon::Plus/>"Save as a playlist"
                 </button>
             }
@@ -126,7 +140,7 @@ fn Known(shelf: Shelf) -> impl IntoView {
     view! {
         <Head
             kind=read(|made| made.kind.to_owned())
-            title=read(|made| made.title.clone())
+            title=heading
             subtitle=read(|made| made.subtitle.clone())
             cover=(!is_mood).then(|| view! { <Cover url/> }.into_any())
         >
@@ -191,7 +205,7 @@ fn Tile(made: Made) -> impl IntoView {
     let known = made.clone();
     let open = move |_| {
         if let Shelf::Station(of) = &known.shelf {
-            prefs::remember(&Entry {
+            app.remember(&Entry {
                 uri: of.clone(),
                 title: known.title.clone(),
                 subtitle: known.subtitle.clone(),

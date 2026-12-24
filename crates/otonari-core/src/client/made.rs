@@ -107,8 +107,11 @@ impl Made {
         songs.into_iter().filter_map(station).collect()
     }
 
-    /// Makes a playlist with the songs of `list`. `None` while there are none.
+    /// Makes a playlist with the songs of `list`. `None` while there are none, or no name.
     pub fn keep(&self, list: &List) -> Option<Edit> {
+        if self.title.is_empty() {
+            return None;
+        }
         let (media, _) = list.from(&self.shelf, 0);
         let kind = match self.shelf {
             Shelf::Station(_) => "Station",
@@ -191,6 +194,11 @@ mod tests {
             panic!("it has songs");
         };
         assert_eq!(name.as_str(), "Station: Rain");
+        let unknown = Made {
+            title: String::new(),
+            ..stations[0].clone()
+        };
+        assert_eq!(unknown.keep(&list), None);
     }
 
     #[test]

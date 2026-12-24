@@ -18,7 +18,7 @@ use wasm_bindgen::JsCast as _;
 
 pub use self::play::{is_on, press};
 use crate::api::{self, Failure};
-use crate::prefs::Prefs;
+use crate::prefs::{self, Prefs};
 
 const TICK: std::time::Duration = std::time::Duration::from_millis(500);
 const TOAST: std::time::Duration = std::time::Duration::from_secs(6);
@@ -83,6 +83,8 @@ pub struct App {
     queue_changes: RwSignal<u32>,
     /// Counts changes of libraries, so that the lists on the screen are opened again.
     pub library_changes: RwSignal<u32>,
+    /// Counts what was looked up after following a link from elsewhere.
+    pub names_found: RwSignal<u32>,
     /// Counts questions, so that a late answer does not replace a newer one.
     queue_asked: StoredValue<u32>,
     toasts: StoredValue<u32>,
@@ -158,6 +160,7 @@ impl App {
             heart: RwSignal::new(None),
             queue_changes: RwSignal::new(0),
             library_changes: RwSignal::new(0),
+            names_found: RwSignal::new(0),
             queue_asked: StoredValue::new(0),
             toasts: StoredValue::new(0),
             listening: StoredValue::new(0),
@@ -321,6 +324,7 @@ impl App {
                 .with_untracked(|state| state.profiles().get(id).map(login));
             if new != Some(login(old)) {
                 self.shelves.update(|shelves| shelves.forget(id));
+                prefs::forget(id);
             }
         }
         self.follow();

@@ -9,7 +9,6 @@ use super::menu::{MoreButton, right_click};
 use super::sort::{Grip, Sorter};
 use crate::app::use_app;
 use crate::icon::{Glyph, Icon};
-use crate::prefs;
 use crate::widget::{Cover, IconButton, Note, PlayButton, Sentinel, Trouble, path};
 
 /// What is in `shelf`, whatever that is, as far as it was scrolled to.
@@ -62,6 +61,11 @@ pub fn Contents(#[prop(into)] shelf: Signal<Shelf>) -> impl IntoView {
         list.tracks.into_iter().enumerate().collect::<Vec<_>>()
     };
     let entries = move || list().entries;
+    // Another person may have the same playlist, but not be its owner.
+    let card = |entry: &Entry| {
+        let rights = (entry.can_change, entry.is_own);
+        (entry.uri.clone(), entry.title.clone(), rights)
+    };
     let again = move || match mark.get_untracked() {
         Some(Mark { next: Some(_), .. }) => app.more(shelf.get_untracked()),
         _ => app.open(shelf.get_untracked()),
@@ -79,7 +83,7 @@ pub fn Contents(#[prop(into)] shelf: Signal<Shelf>) -> impl IntoView {
             </For>
         </ol>
         <div class="covers">
-            <For each=entries key=|entry| (entry.uri.clone(), entry.title.clone()) let(entry)>
+            <For each=entries key=card let(entry)>
                 <Card entry/>
             </For>
         </div>
@@ -283,7 +287,7 @@ fn Card(entry: Entry) -> impl IntoView {
     };
     view! {
         <article class="tile" class:artist=is_artist on:contextmenu=menu>
-            <A href on:click=move |_| prefs::remember(&entry)>
+            <A href on:click=move |_| app.remember(&entry)>
                 <Cover url/>
                 <span class="title">{title}</span>
                 <span class="by">{subtitle}</span>

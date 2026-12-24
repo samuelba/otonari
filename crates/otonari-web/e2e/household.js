@@ -38,7 +38,7 @@ export const playlists = [
   entry("playlist", 4, "Focus", "Robin"),
   entry("playlist", 5, "Summer 2019", "Alex"),
 ];
-const artists = ["Mira Halden", "Harbour Choir", "Ivo Lindqvist", "Ada Voss"].map((name, n) => entry("artist", n + 1, name));
+export const artists = ["Mira Halden", "Harbour Choir", "Ivo Lindqvist", "Ada Voss"].map((name, n) => entry("artist", n + 1, name));
 const albums = [entry("album", 1, "Evenings by the Water", "Mira Halden"), entry("album", 2, "Thin Walls", "Ivo Lindqvist")];
 
 const quiet = { status: "stopped", item: null, profile: null, position_ms: 0, measured_at_ms: 0, shuffle: false, repeat: "off" };
@@ -114,9 +114,11 @@ const answers = {
   }),
   artist_albums: () => page("entries", albums),
   are_saved: ({ media }) => ({ saved: media.map(() => true) }),
-  search: ({ text }) => ({
-    found: text === "nothing" ? { tracks: [], albums: [], artists: [], playlists: [] } : { tracks: songs, albums, artists, playlists },
-  }),
+  search: ({ text }) => {
+    const all = { tracks: songs, albums, artists, playlists };
+    const isWanted = ({ uri }) => (text.startsWith("spotify:") ? uri === text : text !== "nothing");
+    return { found: Object.fromEntries(Object.entries(all).map(([kind, list]) => [kind, list.filter(isWanted)])) };
+  },
 };
 
 const more = (count, start) =>

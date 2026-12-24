@@ -10,7 +10,8 @@ use axum::extract::{Form, Query, Request, State};
 use axum::http::{HeaderMap, Response, StatusCode};
 use axum::routing::{get, post};
 use otonari_core::{
-    DeviceId, Edit, MediaList, MediaUri, Mood, Period, PlaylistChange, Repeat, Status, Step, Volume,
+    DeviceId, Edit, MediaList, MediaUri, Mood, Period, PlaylistChange, Repeat, SearchResults,
+    Status, Step, Volume,
 };
 use otonari_spotify::{Endpoints, Login, Spotify, SpotifyError, Start, Tokens};
 use serde_json::{Value, json};
@@ -753,6 +754,39 @@ async fn a_station_comes_from_the_playlists_of_others() {
     assert_eq!(songs.len(), 3);
     let error = spotify.station(&uri("album", 'l')).await.unwrap_err();
     assert!(matches!(error, SpotifyError::Unsupported(_)));
+}
+
+#[tokio::test]
+async fn a_link_finds_what_it_leads_to() {
+    let named = |kind: &str, letter: char| json!({"uri": uri(kind, letter), "name": kind, "owner": {"id": "sam"}});
+    let answers = [
+        ("/me", json!({"id": "sam"})),
+        ("/tracks/aaaaaaaaaaaaaaaaaaaaaa", track('a')),
+        ("/albums/llllllllllllllllllllll", named("album", 'l')),
+        ("/artists/rrrrrrrrrrrrrrrrrrrrrr", named("artist", 'r')),
+        ("/playlists/pppppppppppppppppppppp", named("playlist", 'p')),
+    ];
+    let (spotify, fake) = start(&answers).await;
+    let link = |kind: &str, letter: char| format!(" {}?si=1 ", uri(kind, letter).link());
+    let song = spotify.search(&link("track", 'a'), 0).await.unwrap();
+    assert_eq!(song.tracks[0].title, "Track a");
+    let more = spotify.search(&link("track", 'a'), 10).await.unwrap();
+    assert_eq!(more, SearchResults::default());
+    let album = spotify.search(&link("album", 'l'), 0).await.unwrap();
+    assert_eq!((album.albums.len(), album.tracks.len()), (1, 0));
+    let artist = spotify.search(&link("artist", 'r'), 0).await.unwrap();
+    assert_eq!(artist.artists[0].title, "artist");
+    let own = spotify.search(&link("playlist", 'p'), 0).await.unwrap();
+    assert_eq!(own.playlists[0].is_own, Some(true));
+    let hidden = spotify.search(&link("playlist", 'h'), 0).await.unwrap();
+    let hidden = &hidden.playlists[0];
+    assert_eq!((&*hidden.title, &*hidden.subtitle), ("By Spotify", ""));
+    let gone = "spotify:playlist:37i9dQZF1DWYcDQ1hSjOpY";
+    let gone = spotify.search(gone, 0).await.unwrap();
+    assert_eq!(gone, SearchResults::default());
+    let show = spotify.search(&link("show", 's'), 0).await.unwrap_err();
+    assert_eq!(show.to_string(), "not possible with shows");
+    assert!(!log(&fake).iter().any(|line| line.contains("/search")));
 }
 
 #[tokio::test]

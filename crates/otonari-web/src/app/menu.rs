@@ -56,7 +56,7 @@ impl App {
         match choice {
             Choice::Play(mode) => self.play(vec![uri], mode),
             Choice::Station => {
-                prefs::remember(&Entry {
+                self.remember(&Entry {
                     uri: uri.clone(),
                     title: subject.title.clone(),
                     subtitle: subject.subtitle.clone(),
@@ -167,9 +167,14 @@ impl App {
             if !is_done {
                 return;
             }
-            if let Some(entry) = prefs::recall(playlist) {
-                let title = name.as_str().to_owned();
-                prefs::remember(&Entry { title, ..entry });
+            let people = self
+                .state
+                .with_untracked(|state| state.profiles().keys().cloned().collect::<Vec<_>>());
+            for person in people {
+                if let Some(entry) = prefs::recall(&person, playlist) {
+                    let title = name.as_str().to_owned();
+                    prefs::remember(&person, &Entry { title, ..entry });
+                }
             }
         }
         // Something may have been added despite an error.
