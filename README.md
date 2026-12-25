@@ -55,31 +55,52 @@ Otonari is not made, endorsed or supported by Spotify or Sonos.
 
 ## Install it
 
-The [latest release](https://github.com/samuelba/otonari/releases/latest) has files for x86_64 and
-aarch64. They need glibc 2.35 or newer, as in Ubuntu 22.04, Debian 12 and Fedora 36.
+```sh
+curl -fsSL https://samuelba.dev/otonari/install.sh | sh
+```
+
+This installs Otonari for you alone, without sudo, in `~/.local`. Run it again to update. To remove
+it:
+
+```sh
+curl -fsSL https://samuelba.dev/otonari/install.sh | sh -s -- --uninstall
+```
+
+Otonari runs on x86_64 and aarch64 and needs glibc 2.35 or newer, as in Ubuntu 22.04, Debian 12 and
+Fedora 36.
+
+### Packages
+
+The [latest release](https://github.com/samuelba/otonari/releases/latest) also has packages:
 
 | | |
 |---|---|
 | Fedora | `sudo dnf install ./otonari-*.rpm` |
 | Debian, Ubuntu | `sudo apt install ./otonari_*.deb` |
-| Others | Unpack `otonari-*-linux.tar.gz` and run `./install.sh` in it. It installs for you alone, without sudo, and `./install.sh --uninstall` removes it |
+| Others | Unpack `otonari-*-linux.tar.gz` and run `./install.sh` in it. It does the same as the command above, without downloading anything |
 
-Before you change from the tarball to a package, run `./install.sh --uninstall`, or the menu keeps
-opening the old one. Settings and logins stay.
+Before you change from the command or the tarball to a package, uninstall the old one as above, or
+the menu keeps opening it. Settings and logins stay.
+
+### After installing
 
 Then open Otonari. It explains how to get a client ID and finds the speakers in your network by
 itself. When a firewall keeps speakers from reporting changes, Otonari asks them every few seconds
 instead.
 
-Otonari does not update itself. To update, install the newer file the same way.
+Otonari does not update itself. To update, run the command again or install the newer package.
 
 For phones and tablets, run the [server](docs/server.md). Its image is
 `ghcr.io/samuelba/otonari`.
 
 ### Check the download
 
-Every release has `SHA256SUMS`, signed with [minisign](https://jedisct1.github.io/minisign/). The
-key is in [`packaging/minisign.pub`](packaging/minisign.pub):
+The command above compares its download with the release's checksums, and checks their signature too
+when `minisign` or `rsign` is installed.
+
+To check a file yourself, use the release's `SHA256SUMS`, which is signed with
+[minisign](https://jedisct1.github.io/minisign/). The key is in
+[`packaging/minisign.pub`](packaging/minisign.pub):
 
 ```sh
 minisign -V -p minisign.pub -m SHA256SUMS -x SHA256SUMS.minisig

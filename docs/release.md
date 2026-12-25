@@ -5,7 +5,8 @@ next version and its notes. Merging it starts the release:
 
 1. It tags the version and makes a draft release.
 2. GitHub builds the tarball, the `.deb` and the `.rpm` for x86_64 and aarch64, checks them and
-   attaches them to the draft.
+   attaches them to the draft, with `packaging/install.sh`. `samuelba.dev/otonari/install.sh` leads
+   to the copy in the latest release.
 3. GitHub builds the server's image for both processors, stops if it has a serious known
    vulnerability that has a fix, and publishes it. The image is public before the rest of the
    release is.
@@ -50,5 +51,7 @@ scripts/check-packages.sh dist
 
 A build on a newer distribution than Ubuntu 22.04 fails the check, because it needs a newer glibc.
 The workflow Dist can also be started by hand on GitHub, and keeps its files for a while.
+
+`scripts/test-install.sh` tests the installer with a made-up release.
 
 `scripts/screenshots.sh` draws the pictures in `docs/screenshots` again.
