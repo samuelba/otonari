@@ -33,6 +33,9 @@ jobs:
       - run: desktop-file-validate packaging/*.desktop
       - run: appstreamcli validate --no-net packaging/*.metainfo.xml
       - run: shellcheck scripts/*.sh packaging/*.sh
+      - run: scripts/test-install.sh
+      - name: The installer trusts the release key
+        run: grep -qxF "public_key=\"$(sed -n 2p packaging/minisign.pub)\"" packaging/install.sh
 
   linux:
     strategy:

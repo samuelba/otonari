@@ -48,7 +48,7 @@ gh release download "$tag" --repo "$repo" --dir "$work"
 rm -f -- "$work/SHA256SUMS" "$work/SHA256SUMS.minisig"
 for name in "otonari-$version-x86_64-linux.tar.gz" "otonari-$version-aarch64-linux.tar.gz" \
     "otonari_${version}_amd64.deb" "otonari_${version}_arm64.deb" \
-    "otonari-$version-1.x86_64.rpm" "otonari-$version-1.aarch64.rpm"; do
+    "otonari-$version-1.x86_64.rpm" "otonari-$version-1.aarch64.rpm" install.sh; do
     [[ -f "$work/$name" ]] || die "$name is missing from the draft. Has the release workflow finished?"
 done
 for file in "$work"/*; do
