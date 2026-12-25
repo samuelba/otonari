@@ -181,6 +181,29 @@ impl App {
         }
     }
 
+    /// Searches for `text` once more.
+    pub fn search_again(self, text: String) {
+        self.search.update(|search| search.text = text);
+        self.look_up();
+    }
+
+    /// Remembers what is typed. Not while somebody still types: that would keep every beginning.
+    pub fn keep_search(self) {
+        let Some(viewer) = self.viewer.get_untracked() else {
+            return;
+        };
+        let text = self.search.with_untracked(|search| search.text.clone());
+        self.prefs
+            .maybe_update(|prefs| prefs.searches.remember(&viewer, &text));
+    }
+
+    pub fn forget_search(self, text: &str) {
+        if let Some(viewer) = self.viewer.get_untracked() {
+            self.prefs
+                .update(|prefs| prefs.searches.remove(&viewer, text));
+        }
+    }
+
     pub(super) fn look_up(self) {
         let text = self
             .search

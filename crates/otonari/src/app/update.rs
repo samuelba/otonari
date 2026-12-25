@@ -66,6 +66,7 @@ impl App {
             Message::Go(page) => return self.go(page),
             Message::Back => return self.back(),
             Message::View(viewer) => {
+                self.leave_search();
                 self.prefs.viewer = Some(viewer);
                 self.remember();
             }
@@ -84,6 +85,9 @@ impl App {
                     return self.look_up();
                 }
             }
+            Message::Searched => self.keep_search(),
+            Message::SearchAgain(text) => return self.search_again(text),
+            Message::ForgetSearch(text) => return self.forget_search(&text),
             Message::Found(generation, answer) => self.found(generation, answer),
             Message::Play(media, mode) => return self.play(media, mode),
             Message::PlayAll(shelf) => return self.play_all(shelf),
@@ -120,12 +124,7 @@ impl App {
             }
             Message::VolumeSent(output, sent) => return self.turned(&output, sent),
             Message::Seeking(position) => self.seek(position),
-            Message::Released => {
-                if let Some(output) = self.dragging.take() {
-                    self.dials.let_go(&output, now_ms());
-                }
-                return self.seek_released();
-            }
+            Message::Released => return self.released(),
             Message::QueueLoaded(moves, output, queue) => self.know_queue(moves, output, queue),
             Message::Hearts(profile, uri, answer) => self.know_heart(profile, uri, answer),
             Message::Heart(uri, saved) => return self.save(uri, saved),
@@ -158,6 +157,25 @@ impl App {
         Task::none()
     }
 
+    fn released(&mut self) -> Task<Message> {
+        if let Some(output) = self.dragging.take() {
+            self.dials.let_go(&output, now_ms());
+        }
+        let search = if self.search.is_typed {
+            // The field does not tell when a press elsewhere takes the focus from it.
+            operation::is_focused(SEARCH).then(|is_focused| {
+                if is_focused {
+                    Task::none()
+                } else {
+                    Task::done(Message::Searched)
+                }
+            })
+        } else {
+            Task::none()
+        };
+        Task::batch([search, self.seek_released()])
+    }
+
     fn reported(&mut self, mut event: Event) {
         self.presses.hold(&mut event);
         self.told(event);
@@ -173,6 +191,10 @@ impl App {
             let new = self.state.profiles().get(id);
             if new.is_none_or(|new| login(new) != login(old)) {
                 self.shelves.forget(id);
+            }
+            if new.is_none() {
+                self.prefs.searches.forget(id);
+                self.remember();
             }
         }
         if !self.connected {
@@ -205,6 +227,7 @@ impl App {
 
     fn arrive(&mut self) -> Task<Message> {
         self.menu = None;
+        self.leave_search();
         self.setup.removing = None;
         let ready = match self.page {
             Page::Search => operation::focus(SEARCH),
@@ -287,6 +310,7 @@ impl App {
     fn type_search(&mut self, text: String) -> Task<Message> {
         self.search.generation += 1;
         self.search.text = text;
+        self.search.is_typed = true;
         self.search.error = None;
         self.search.loading = !self.search.text.trim().is_empty();
         if !self.search.loading {
@@ -297,6 +321,39 @@ impl App {
         // Made inside the future, because a timer needs the runtime it runs in.
         let pause = async { tokio::time::sleep(TYPING).await };
         Task::perform(pause, move |()| Message::SearchNow(generation))
+    }
+
+    /// Nobody types any more.
+    fn leave_search(&mut self) {
+        if self.search.is_typed {
+            self.keep_search();
+        }
+    }
+
+    /// Remembers what is typed. Not while somebody still types: that would keep every beginning.
+    fn keep_search(&mut self) {
+        self.search.is_typed = false;
+        let Some(viewer) = self.viewer().cloned() else {
+            return;
+        };
+        if self.prefs.searches.remember(&viewer, &self.search.text) {
+            self.remember();
+        }
+    }
+
+    fn search_again(&mut self, text: String) -> Task<Message> {
+        self.search.text = text;
+        self.search.error = None;
+        self.keep_search();
+        self.look_up()
+    }
+
+    fn forget_search(&mut self, text: &str) -> Task<Message> {
+        if let Some(viewer) = self.viewer().cloned() {
+            self.prefs.searches.remove(&viewer, text);
+            self.remember();
+        }
+        operation::focus(SEARCH)
     }
 
     fn look_up(&mut self) -> Task<Message> {

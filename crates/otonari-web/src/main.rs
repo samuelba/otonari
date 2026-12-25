@@ -5,6 +5,7 @@
 
 mod api;
 mod app;
+mod banner;
 mod events;
 mod icon;
 mod prefs;

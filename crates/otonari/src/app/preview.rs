@@ -115,6 +115,7 @@ fn household() -> Event {
         measured_at_ms: u64::MAX,
         shuffle: true,
         repeat: Repeat::Off,
+        crossfade: Some(false),
         trouble: None,
     };
     let mut kitchen = room("RINCON_2", "Kitchen", 24);
@@ -405,6 +406,12 @@ fn light_windows_draw() {
 fn search_shows_what_it_finds() {
     let mut app = on(Page::Search, Scheme::Dark, DESKTOP);
     draw(&mut app, "search-empty", None);
+    let alex = "alex".parse().unwrap();
+    for text in ["rain", "evergreen", "mira halden"] {
+        app.prefs.searches.remember(&alex, text);
+    }
+    let messages = draw(&mut app, "search-earlier", Some("rain"));
+    assert!(matches!(messages.as_slice(), [Message::SearchAgain(text)] if text == "rain"));
     app.search.text = "evening".to_owned();
     app.search.results = Some(SearchResults::default());
     draw(&mut app, "search-nothing", None);
@@ -414,6 +421,11 @@ fn search_shows_what_it_finds() {
         artists: vec![entry("artist", 1, "Mira Halden", "")],
         playlists: playlists(),
     });
+    app.search.text = "eve".to_owned();
+    app.search.is_typed = true;
+    let messages = draw(&mut app, "search-typing", Some("evergreen"));
+    assert!(matches!(messages.as_slice(), [Message::SearchAgain(text)] if text == "evergreen"));
+    app.search.is_typed = false;
     let messages = draw(&mut app, "search", Some("The Slow Tide"));
     assert!(matches!(
         messages.as_slice(),
@@ -432,6 +444,14 @@ fn an_open_room_offers_the_others() {
     };
     assert_eq!(room.to_string(), "sonos:RINCON_4");
     assert_eq!(leader.to_string(), "sonos:RINCON_1");
+    let messages = draw(&mut app, "room-open", Some("On"));
+    assert!(matches!(
+        messages.as_slice(),
+        [Message::Do(
+            _,
+            otonari_core::Action::SetCrossfade { crossfade: true }
+        )]
+    ));
 }
 
 #[test]

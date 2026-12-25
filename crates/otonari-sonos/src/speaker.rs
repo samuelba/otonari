@@ -131,6 +131,13 @@ impl Speaker {
             .map(drop)
     }
 
+    pub async fn set_crossfade(&self, crossfade: bool) -> Result<(), SpeakerError> {
+        let mode = if crossfade { "1" } else { "0" };
+        self.transport("SetCrossfadeMode", &[("CrossfadeMode", mode)])
+            .await
+            .map(drop)
+    }
+
     pub async fn set_volume(&self, volume: Volume) -> Result<(), SpeakerError> {
         let volume = volume.percent().to_string();
         self.rendering("SetVolume", &[("DesiredVolume", &volume)])
@@ -321,9 +328,10 @@ impl Speaker {
     /// Asks for everything events would tell.
     pub async fn look(&self, room: DeviceId) -> Result<[Update; 2], SpeakerError> {
         // A busy speaker makes each of them wait, so they wait together.
-        let (state, settings, position, volume, muted) = tokio::try_join!(
+        let (state, settings, crossfade, position, volume, muted) = tokio::try_join!(
             self.transport("GetTransportInfo", &[]),
             self.transport("GetTransportSettings", &[]),
+            self.transport("GetCrossfadeMode", &[]),
             self.transport("GetPositionInfo", &[]),
             self.rendering("GetVolume", &[]),
             self.rendering("GetMute", &[]),
@@ -338,6 +346,7 @@ impl Speaker {
         let change = TransportChange {
             status: get(&state, "CurrentTransportState").and_then(|state| parse_status(&state)),
             mode: get(&settings, "PlayMode").and_then(|mode| Mode::parse(&mode)),
+            crossfade: get(&crossfade, "CrossfadeMode").map(|value| value == "1"),
             item: Some(item),
             account_serial: track_uri.as_deref().and_then(account_serial),
             failure: None,

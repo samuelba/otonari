@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use otonari_core::client::Searches;
 use otonari_core::{OutputId, ProfileId};
 use otonari_design::Scheme;
 use serde::{Deserialize, Serialize};
@@ -39,6 +40,7 @@ pub struct Prefs {
     pub welcomed: bool,
     /// Whether AI agents on this computer get in.
     pub agent: bool,
+    pub searches: Searches,
     pub width: f32,
     pub height: f32,
 }
@@ -52,6 +54,7 @@ impl Default for Prefs {
             output: None,
             welcomed: false,
             agent: false,
+            searches: Searches::default(),
             width: 1280.0,
             height: 820.0,
         }

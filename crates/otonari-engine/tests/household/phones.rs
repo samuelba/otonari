@@ -42,8 +42,10 @@ async fn a_phone_plays_only_from_its_own_account() {
             "sam: /me/player/play?device_id=phone"
         ]
     );
-    let error = home.execute(PHONE, Action::Leave).await.unwrap_err();
-    assert!(matches!(error, EngineError::Unsupported(_)));
+    for action in [Action::Leave, Action::SetCrossfade { crossfade: true }] {
+        let error = home.execute(PHONE, action).await.unwrap_err();
+        assert!(matches!(error, EngineError::Unsupported(_)));
+    }
 }
 
 #[tokio::test]

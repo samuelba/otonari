@@ -124,6 +124,14 @@ async fn a_group_follows_its_leader() {
     home.execute(BEDROOM, Action::SetShuffle { shuffle: true })
         .await
         .unwrap();
+    home.execute(BEDROOM, Action::SetCrossfade { crossfade: true })
+        .await
+        .unwrap();
+    home.until(|state| {
+        let leader = state.leader(&output(BEDROOM)).unwrap();
+        leader.id == output(OFFICE) && leader.playback.crossfade == Some(true)
+    })
+    .await;
     let minutes = 30.try_into().unwrap();
     home.execute(BEDROOM, Action::StartSleepTimer { minutes })
         .await
@@ -134,6 +142,7 @@ async fn a_group_follows_its_leader() {
             "RINCON_OFFICE plays from ",
             "RINCON_OFFICE Pause",
             "RINCON_OFFICE SetPlayMode",
+            "RINCON_OFFICE SetCrossfadeMode",
             "RINCON_OFFICE ConfigureSleepTimer",
         ]
     );

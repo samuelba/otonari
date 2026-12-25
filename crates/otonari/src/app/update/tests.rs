@@ -9,6 +9,8 @@ use super::super::settings::Setting;
 use super::*;
 use crate::link::Link;
 
+mod window;
+
 fn app() -> App {
     demo(Scheme::Dark, iced::Size::new(1280.0, 820.0))
 }
@@ -29,6 +31,12 @@ fn press(app: &mut App, key: Key, modifiers: keyboard::Modifiers) {
         text: None,
         repeat: false,
     }));
+}
+
+/// The earlier searches of whoever's library is shown.
+fn kept(app: &App) -> Vec<String> {
+    let kept = app.prefs.searches.matching(app.viewer().unwrap(), "");
+    kept.into_iter().map(str::to_owned).collect()
 }
 
 #[test]
@@ -374,6 +382,50 @@ fn only_the_last_search_counts() {
     assert!(app.search.results.is_some() && !app.search.loading);
     let _ = app.update(Message::Search(" ".into()));
     assert!(app.search.results.is_none() && !app.search.loading);
+}
+
+#[test]
+fn a_search_is_kept_once_it_is_complete() {
+    let mut app = app();
+    let _ = app.update(Message::Go(Page::Search));
+    for text in ["r", "rai", "rain"] {
+        let _ = app.update(Message::Search(text.into()));
+    }
+    let _ = app.update(Message::SearchNow(app.search.generation));
+    assert!(kept(&app).is_empty(), "somebody still types");
+    let _ = app.update(Message::Go(Page::Home));
+    assert_eq!(kept(&app), ["rain"]);
+
+    let _ = app.update(Message::Back);
+    let _ = app.update(Message::Search("fox".into()));
+    let _ = app.update(Message::Searched);
+    assert_eq!(kept(&app), ["fox", "rain"]);
+    let _ = app.update(Message::Search("ra".into()));
+    assert_eq!(app.offered(), ["rain"]);
+    let _ = app.update(Message::SearchAgain("rain".into()));
+    assert!(app.search.loading && app.search.text == "rain");
+    assert!(app.offered().is_empty(), "the results are what counts now");
+    assert_eq!(kept(&app), ["rain", "fox"]);
+    let _ = app.update(Message::ForgetSearch("fox".into()));
+    assert_eq!(kept(&app), ["rain"]);
+
+    let profiles = app.state.profiles().values();
+    let profiles = profiles.filter(|one| one.id.to_string() != "alex");
+    let profiles = profiles.cloned().collect();
+    let _ = app.update(Message::Told(Event::ProfilesChanged { profiles }));
+    let alex = "alex".parse().unwrap();
+    assert!(app.prefs.searches.matching(&alex, "").is_empty());
+}
+
+#[test]
+fn a_search_belongs_to_whom_the_library_was_shown_of() {
+    let mut app = app();
+    let _ = app.update(Message::Go(Page::Search));
+    let _ = app.update(Message::Search("rain".into()));
+    let _ = app.update(Message::View("kids".parse().unwrap()));
+    assert!(kept(&app).is_empty());
+    let _ = app.update(Message::View("alex".parse().unwrap()));
+    assert_eq!(kept(&app), ["rain"]);
 }
 
 #[test]

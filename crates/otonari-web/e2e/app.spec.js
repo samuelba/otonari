@@ -68,6 +68,32 @@ for (const [device, viewport, path] of [
   });
 }
 
+for (const [device, viewport] of Object.entries({ PHONE, TABLET, DESKTOP })) {
+  test(`a long title does not widen the player on a ${device.toLowerCase()}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const first = snapshot();
+    const living = first.outputs.find(({ id }) => id === LIVING);
+    const title = `${songs[6].title}, `.repeat(4);
+    await household(page, { first });
+    await page.goto("/playing");
+    const player = page.locator(".playing");
+    await expect(player.getByRole("heading", { name: songs[0].title })).toBeVisible();
+    const places = () =>
+      player.evaluate((player) =>
+        [...player.querySelectorAll("header > *, .stage, .cover.big, .stage button, .stage input, .stage .number")].map((part) => {
+          const { left, right } = part.getBoundingClientRect();
+          return [Math.round(left), Math.round(right)];
+        }),
+      );
+    const before = await places();
+    living.playback = { ...living.playback, item: { ...songs[0], title, artist: title } };
+    await page.reload();
+    await expect(player.getByRole("heading", { name: songs[6].title })).toBeVisible();
+    expect(await places()).toEqual(before);
+    expect(Math.max(...before.flat())).toBeLessThanOrEqual(viewport.width);
+  });
+}
+
 for (const [device, viewport] of Object.entries({ PHONE, DESKTOP })) {
   test(`a tab that does not play says what to do on a ${device.toLowerCase()}`, async ({ page }) => {
     await page.setViewportSize(viewport);
@@ -182,6 +208,22 @@ test("rooms can be put together", async ({ page }) => {
     { output: LIVING, action: { type: "start_sleep_timer", minutes: 30 } },
   ]);
   await expect(rooms.locator(".window", { hasText: "Robin's Phone" }).getByRole("button", { name: "More" })).toHaveCount(0);
+});
+
+test("songs of a Sonos room can fade into each other", async ({ page }) => {
+  const { sent, tell } = await household(page);
+  await page.goto("/rooms");
+  const living = page.getByRole("main").locator(".window", { hasText: "Living Room + Kitchen" });
+  await living.getByRole("button", { name: "More" }).click();
+  const crossfade = living.getByRole("group", { name: "Crossfade" });
+  await expect(crossfade.getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "true");
+  await crossfade.getByRole("button", { name: "On" }).click();
+  await expect.poll(() => commands(sent)).toEqual([{ output: LIVING, action: { type: "set_crossfade", crossfade: true } }]);
+  const { playback } = snapshot().outputs[0];
+  tell({ event: "playback_changed", output: LIVING, playback: { ...playback, crossfade: true } });
+  await expect(crossfade.getByRole("button", { name: "On" })).toHaveAttribute("aria-pressed", "true");
+  tell({ event: "playback_changed", output: LIVING, playback: { ...playback, crossfade: undefined } });
+  await expect(crossfade).toHaveCount(0);
 });
 
 test("a jump goes to where the slider was let go", async ({ page }) => {

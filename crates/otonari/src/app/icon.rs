@@ -55,6 +55,7 @@ icons! {
     More => "ellipsis",
     Rename => "pencil",
     Remove => "x",
+    Earlier => "clock",
     Delete => "trash-2",
     Plus => "plus",
     Done => "check",

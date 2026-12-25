@@ -10,6 +10,7 @@ use super::pull::{Pull, PullPanel};
 use super::queue::QueueRows;
 use crate::api;
 use crate::app::{App, is_on, use_app};
+use crate::banner::Banner;
 use crate::icon::{Glyph, Icon};
 use crate::widget::{
     Controls, Cover, HeartButton, IconButton, PlayButton, Progress, VolumeControl, share_in,
@@ -172,8 +173,8 @@ pub fn Playing() -> impl IntoView {
                 <Cover url=art class="big"/>
                 <div class="what">
                     <div class="names">
-                        <h1 class="title">{title(app)}</h1>
-                        <p class="by">{artist(app)}</p>
+                        <h1 class="title"><Banner text=Signal::derive(title(app))/></h1>
+                        <p class="by"><Banner text=Signal::derive(artist(app))/></p>
                     </div>
                     <HeartButton/>
                     <PlayingMenu/>

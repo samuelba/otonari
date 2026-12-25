@@ -99,6 +99,7 @@ impl Spotify {
                 "context" => Repeat::All,
                 _ => Repeat::Off,
             },
+            crossfade: None,
             trouble: None,
         };
         Ok(current

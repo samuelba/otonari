@@ -50,6 +50,11 @@ Speakers send their state right after `SUBSCRIBE`. `AVTransport` events do not i
 so Otonari asks for it. A speaker that cannot reach Otonari, for example because of a firewall, is
 polled instead.
 
+## Crossfade
+
+`SetCrossfadeMode` turns it on or off for a whole group, at the speaker that leads it. There is no
+length to choose. Events have it as `CurrentCrossfadeMode`.
+
 ## Songs that do not play
 
 A speaker skips a song it cannot play, or stops, and says why only in an `AVTransport` event:

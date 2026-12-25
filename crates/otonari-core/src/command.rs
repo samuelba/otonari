@@ -152,6 +152,10 @@ pub enum Action {
     SetRepeat {
         repeat: Repeat,
     },
+    /// Only where [`Playback::crossfade`](crate::Playback::crossfade) is known.
+    SetCrossfade {
+        crossfade: bool,
+    },
     /// Makes this room follow `leader`.
     Join {
         leader: OutputId,
@@ -221,6 +225,7 @@ mod tests {
             r#"{"type":"set_muted","muted":true}"#,
             r#"{"type":"set_shuffle","shuffle":true}"#,
             r#"{"type":"set_repeat","repeat":"one"}"#,
+            r#"{"type":"set_crossfade","crossfade":true}"#,
             r#"{"type":"join","leader":"sonos:RINCON_2"}"#,
             r#"{"type":"leave"}"#,
             r#"{"type":"start_sleep_timer","minutes":30}"#,

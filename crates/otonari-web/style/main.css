@@ -1122,6 +1122,64 @@ input[type="search"] {
   appearance: none;
 }
 
+.finder {
+  position: relative;
+}
+
+.earlier {
+  position: absolute;
+  top: calc(100% + var(--space-xs));
+  right: 0;
+  left: 0;
+  z-index: 1;
+  display: none;
+  margin: 0;
+  padding: var(--space-xs);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 30%);
+  list-style: none;
+}
+
+.finder:focus-within .earlier {
+  display: block;
+}
+
+.earlier li {
+  display: flex;
+  align-items: center;
+}
+
+.earlier .line {
+  display: flex;
+  flex: 1;
+  gap: var(--space-m);
+  align-items: center;
+  min-width: 0;
+  min-height: var(--touch-target);
+  padding: 0 var(--space-m);
+  border-radius: var(--radius-control);
+  text-align: left;
+}
+
+.earlier .line .glyph {
+  flex: none;
+  color: var(--muted);
+}
+
+.earlier .line .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .earlier .line:hover {
+    background: var(--surface-3);
+  }
+}
+
 /* Rooms */
 
 .windows {
@@ -1299,6 +1357,7 @@ input[type="search"] {
   z-index: 3;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-m);
   padding: calc(var(--margin) + env(safe-area-inset-top)) var(--margin)
     calc(var(--margin) + env(safe-area-inset-bottom));
@@ -1323,6 +1382,7 @@ input[type="search"] {
 
 .stage {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-l);
   align-content: center;
   justify-self: center;
@@ -1356,6 +1416,38 @@ input[type="search"] {
   font-size: 16px;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .run.moves {
+    --gap: 48px;
+    display: inline-flex;
+    gap: var(--gap);
+    vertical-align: top;
+    animation: pass 10s linear infinite;
+  }
+
+  :has(> .run.moves) {
+    text-overflow: clip;
+    mask-image: linear-gradient(to left, transparent, black 24px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run > [aria-hidden] {
+    display: none;
+  }
+}
+
+@keyframes pass {
+  0%,
+  20% {
+    transform: none;
+  }
+
+  100% {
+    transform: translateX(calc(-50% - var(--gap) / 2));
+  }
+}
+
 .stage .controls {
   justify-content: space-between;
   max-width: 360px;
@@ -1369,7 +1461,7 @@ input[type="search"] {
 
 @media (width >= 1100px) {
   .playing {
-    grid-template-columns: 55fr 45fr;
+    grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
     column-gap: var(--space-xl);
   }
 
