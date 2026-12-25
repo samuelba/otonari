@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1](https://github.com/samuelba/otonari/compare/v0.1.0...v0.1.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* install with one command from samuelba.dev ([845a1d3](https://github.com/samuelba/otonari/commit/845a1d351ac1ba51bf7b27c7606d3565fbf287ac))
+* install with one command from samuelba.dev ([8ba5cf2](https://github.com/samuelba/otonari/commit/8ba5cf2fb018aa9ee83ee660e7613744616d7543))
+
 ## 0.1.0 (2026-12-25)
 
 
