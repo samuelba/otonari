@@ -77,6 +77,9 @@ pub struct Playback {
     pub measured_at_ms: u64,
     pub shuffle: bool,
     pub repeat: Repeat,
+    /// Whether songs fade into each other. `None` where that cannot be chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crossfade: Option<bool>,
     /// The last song that did not play, until other music has played for a while.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<Trouble>,

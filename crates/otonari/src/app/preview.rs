@@ -115,6 +115,7 @@ fn household() -> Event {
         measured_at_ms: u64::MAX,
         shuffle: true,
         repeat: Repeat::Off,
+        crossfade: Some(false),
         trouble: None,
     };
     let mut kitchen = room("RINCON_2", "Kitchen", 24);
@@ -432,6 +433,14 @@ fn an_open_room_offers_the_others() {
     };
     assert_eq!(room.to_string(), "sonos:RINCON_4");
     assert_eq!(leader.to_string(), "sonos:RINCON_1");
+    let messages = draw(&mut app, "room-open", Some("On"));
+    assert!(matches!(
+        messages.as_slice(),
+        [Message::Do(
+            _,
+            otonari_core::Action::SetCrossfade { crossfade: true }
+        )]
+    ));
 }
 
 #[test]

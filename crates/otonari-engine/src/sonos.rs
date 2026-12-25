@@ -108,6 +108,7 @@ fn played(
         measured_at_ms: now_ms,
         shuffle: change.mode.map_or(old.shuffle, |mode| mode.shuffle),
         repeat: change.mode.map_or(old.repeat, |mode| mode.repeat),
+        crossfade: change.crossfade.or(old.crossfade),
         item,
         profile,
         trouble: failed.or(known),

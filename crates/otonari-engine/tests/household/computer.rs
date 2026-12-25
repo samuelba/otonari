@@ -192,6 +192,7 @@ async fn what_makes_no_sense_changes_nothing() {
         Action::Seek { position_ms: 5 },
         Action::Leave,
         Action::ClearQueue,
+        Action::SetCrossfade { crossfade: true },
     ] {
         let error = home.execute(COMPUTER, action).await.unwrap_err();
         assert!(matches!(error, EngineError::Unsupported(_)), "{error}");

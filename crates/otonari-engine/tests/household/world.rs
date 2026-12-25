@@ -46,6 +46,7 @@ pub struct Room {
     /// The position in the queue, counted from 0.
     pub current: usize,
     pub mode: String,
+    pub crossfade: bool,
     /// How long it still tells the old state after it was told to play or to change its mode, and
     /// since when.
     pub lag: Option<Duration>,
@@ -236,6 +237,10 @@ async fn answer(
             "<PlayMode>NORMAL</PlayMode>".into()
         }
         "GetTransportSettings" => format!("<PlayMode>{}</PlayMode>", room.mode),
+        "GetCrossfadeMode" => {
+            let mode = u8::from(room.crossfade);
+            format!("<CrossfadeMode>{mode}</CrossfadeMode>")
+        }
         "GetMediaInfo" => format!("<CurrentURI>{}</CurrentURI>", room.source),
         "GetPositionInfo" if room.source.starts_with("x-rincon-mp3radio") => {
             "<Track>1</Track>".into()
@@ -372,6 +377,11 @@ async fn answer(
         "SetPlayMode" => {
             argument("NewPlayMode").clone_into(&mut room.mode);
             room.changed = Some(Instant::now());
+            line = Some(action.to_owned());
+            String::new()
+        }
+        "SetCrossfadeMode" => {
+            room.crossfade = argument("CrossfadeMode") == "1";
             line = Some(action.to_owned());
             String::new()
         }

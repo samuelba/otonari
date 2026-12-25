@@ -163,7 +163,7 @@ fn MemberVolume(member: OutputId, group: Memo<Vec<Output>>) -> impl IntoView {
     view! { <div class="member">{name}<VolumeControl room/></div> }
 }
 
-/// Grouping, the sleep timer, and whose music it is.
+/// Grouping, crossfade, the sleep timer, and whose music it is.
 #[component]
 fn More(leader: Memo<Option<Output>>, group: Memo<Vec<Output>>) -> impl IntoView {
     let app = use_app();
@@ -210,6 +210,12 @@ fn More(leader: Memo<Option<Output>>, group: Memo<Vec<Output>>) -> impl IntoView
             app.execute(room, action);
         }
     };
+    let crossfade = Memo::new(move |_| leader.with(|room| room.as_ref()?.playback.crossfade));
+    let fade = move |label: &'static str, is_on: bool| {
+        let chosen = Signal::derive(move || crossfade.get() == Some(is_on));
+        let press = move || act(Action::SetCrossfade { crossfade: is_on });
+        view! { <Pill label chosen press/> }
+    };
     let sleep = SLEEP
         .into_iter()
         .filter_map(NonZeroU16::new)
@@ -240,6 +246,13 @@ fn More(leader: Memo<Option<Output>>, group: Memo<Vec<Output>>) -> impl IntoView
                     <div class="pills">{others.into_iter().map(join).collect_view()}</div>
                 })
             }}
+            <Show when=move || crossfade.read().is_some()>
+                <p class="note">"Crossfade"</p>
+                <div class="pills" role="group" aria-label="Crossfade">
+                    {fade("On", true)}
+                    {fade("Off", false)}
+                </div>
+            </Show>
             <p class="note">"Pause after"</p>
             <div class="pills">
                 {sleep.collect_view()}

@@ -216,7 +216,7 @@ impl App {
         .into()
     }
 
-    /// Grouping, the sleep timer, and whose music it is.
+    /// Grouping, crossfade, the sleep timer, and whose music it is.
     fn more_of(&self, leader: &Output, group: &[&Output]) -> View<'_> {
         let look = self.look;
         let rooms = self.state.by_name().into_iter();
@@ -240,6 +240,13 @@ impl App {
         let can_group = matches!(leader.id, OutputId::Sonos(_)) && !members.is_empty();
         let together = can_group.then(|| choices("Together with", members, self));
         let id = &leader.id;
+        let crossfade = leader.playback.crossfade.map(|is_on| {
+            let pills = [("On", true), ("Off", false)].map(|(label, crossfade)| {
+                let press = Message::Do(id.clone(), Action::SetCrossfade { crossfade });
+                widget::pill(label, is_on == crossfade, look, press)
+            });
+            choices("Crossfade", pills.into(), self)
+        });
         let sleep = SLEEP.iter().filter_map(|minutes| {
             let minutes = NonZeroU16::new(*minutes)?;
             let start = Action::StartSleepTimer { minutes };
@@ -263,9 +270,14 @@ impl App {
             let text = format!("No louder than {}", cap.percent());
             widget::note(text, look)
         });
-        column![together, sleep, column![account, cap].spacing(gap::XS)]
-            .spacing(gap::M)
-            .into()
+        column![
+            together,
+            crossfade,
+            sleep,
+            column![account, cap].spacing(gap::XS)
+        ]
+        .spacing(gap::M)
+        .into()
     }
 }
 

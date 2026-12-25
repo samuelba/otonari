@@ -16,6 +16,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::EngineError;
 use crate::engine::{Engine, Shared, lock, now_ms};
+use crate::play::NO_CROSSFADE;
 use crate::start::Start as Preparing;
 
 const NAME: &str = "This computer";
@@ -304,6 +305,7 @@ impl Shared {
             Action::Join { .. } | Action::Leave => {
                 return Err(EngineError::Unsupported("only Sonos rooms can be grouped"));
             }
+            Action::SetCrossfade { .. } => return Err(EngineError::Unsupported(NO_CROSSFADE)),
             Action::PlayFromQueue { .. }
             | Action::RemoveFromQueue { .. }
             | Action::MoveInQueue { .. }

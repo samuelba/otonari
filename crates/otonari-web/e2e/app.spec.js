@@ -210,6 +210,22 @@ test("rooms can be put together", async ({ page }) => {
   await expect(rooms.locator(".window", { hasText: "Robin's Phone" }).getByRole("button", { name: "More" })).toHaveCount(0);
 });
 
+test("songs of a Sonos room can fade into each other", async ({ page }) => {
+  const { sent, tell } = await household(page);
+  await page.goto("/rooms");
+  const living = page.getByRole("main").locator(".window", { hasText: "Living Room + Kitchen" });
+  await living.getByRole("button", { name: "More" }).click();
+  const crossfade = living.getByRole("group", { name: "Crossfade" });
+  await expect(crossfade.getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "true");
+  await crossfade.getByRole("button", { name: "On" }).click();
+  await expect.poll(() => commands(sent)).toEqual([{ output: LIVING, action: { type: "set_crossfade", crossfade: true } }]);
+  const { playback } = snapshot().outputs[0];
+  tell({ event: "playback_changed", output: LIVING, playback: { ...playback, crossfade: true } });
+  await expect(crossfade.getByRole("button", { name: "On" })).toHaveAttribute("aria-pressed", "true");
+  tell({ event: "playback_changed", output: LIVING, playback: { ...playback, crossfade: undefined } });
+  await expect(crossfade).toHaveCount(0);
+});
+
 test("a jump goes to where the slider was let go", async ({ page }) => {
   const { sent } = await household(page);
   await page.goto("/playing");

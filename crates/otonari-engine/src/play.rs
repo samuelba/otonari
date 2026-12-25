@@ -29,6 +29,8 @@ const MAX_WHOLE: u32 = 100;
 const MAX_CONNECT_QUEUE: usize = 20;
 /// Sonos leaves out songs of a list that it cannot get, so the next one may not be enough.
 const SKIP_ATTEMPTS: usize = 3;
+pub const NO_CROSSFADE: &str =
+    "Spotify does not let other apps change the crossfade of this device";
 const NO_QUEUE: &str = "Spotify does not let other apps change the queue of this device";
 
 /// What can be heard on a Connect device.
@@ -286,6 +288,7 @@ impl Shared {
             }
             &Action::SetShuffle { shuffle } => group.set_mode(Mode { shuffle, repeat }).await?,
             &Action::SetRepeat { repeat } => group.set_mode(Mode { shuffle, repeat }).await?,
+            &Action::SetCrossfade { crossfade } => group.set_crossfade(crossfade).await?,
             Action::Join { leader } => {
                 let OutputId::Sonos(leader) = leader else {
                     return Err(EngineError::Unsupported("only Sonos rooms can be grouped"));
@@ -576,6 +579,7 @@ impl Shared {
                 self.cancel_sleep_timer(&output.id);
                 Ok(())
             }
+            Action::SetCrossfade { .. } => Err(EngineError::Unsupported(NO_CROSSFADE)),
             Action::SetMuted { .. } => Err(EngineError::Unsupported("this device cannot be muted")),
             Action::Join { .. } | Action::Leave => {
                 Err(EngineError::Unsupported("only Sonos rooms can be grouped"))

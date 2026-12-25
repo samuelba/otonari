@@ -14,6 +14,7 @@ use crate::xml::{find, last_change, parse, text, val};
 pub struct TransportChange {
     pub status: Option<Status>,
     pub mode: Option<Mode>,
+    pub crossfade: Option<bool>,
     /// `Some(None)` when the queue ran empty.
     pub item: Option<Option<Item>>,
     /// The `sn` of the Spotify account that plays.
@@ -74,6 +75,7 @@ pub fn parse_event(event: &str) -> Result<TransportChange, ParseError> {
     Ok(TransportChange {
         status: val(root, "TransportState").and_then(parse_status),
         mode: val(root, "CurrentPlayMode").and_then(Mode::parse),
+        crossfade: val(root, "CurrentCrossfadeMode").map(|value| value == "1"),
         item,
         account_serial: track_uri.and_then(account_serial),
         failure: failure(root),
@@ -221,7 +223,7 @@ mod tests {
     fn reads_a_track() {
         let change = change(&format!(
             r#"<TransportState val="PLAYING"/><CurrentPlayMode val="SHUFFLE"/>
-               <CurrentTrackURI val="{}"/><CurrentTrackMetaData val="{}"/>"#,
+               <CurrentCrossfadeMode val="1"/><CurrentTrackURI val="{}"/><CurrentTrackMetaData val="{}"/>"#,
             escape(URI),
             escape(&didl()),
         ));
@@ -233,6 +235,7 @@ mod tests {
                 repeat: Repeat::All
             })
         );
+        assert_eq!(change.crossfade, Some(true));
         assert_eq!(change.account_serial, Some(7));
         let item = change.item.unwrap().unwrap();
         assert_eq!(item.title, "Rock & Roll");

@@ -41,7 +41,7 @@ export const playlists = [
 export const artists = ["Mira Halden", "Harbour Choir", "Ivo Lindqvist", "Ada Voss"].map((name, n) => entry("artist", n + 1, name));
 const albums = [entry("album", 1, "Evenings by the Water", "Mira Halden"), entry("album", 2, "Thin Walls", "Ivo Lindqvist")];
 
-const quiet = { status: "stopped", item: null, profile: null, position_ms: 0, measured_at_ms: 0, shuffle: false, repeat: "off" };
+const quiet = { status: "stopped", item: null, profile: null, position_ms: 0, measured_at_ms: 0, shuffle: false, repeat: "off", crossfade: false };
 const room = (output, name, volume, more = {}) => ({
   id: output,
   name,
@@ -85,7 +85,7 @@ export const snapshot = () => ({
       playback: { ...quiet, status: "paused", item: songs[4] },
     }),
     room("sonos:RINCON_4", "Study", 18),
-    room("connect:phone", "Robin's Phone", 60),
+    room("connect:phone", "Robin's Phone", 60, { playback: { ...quiet, crossfade: undefined } }),
   ],
 });
 

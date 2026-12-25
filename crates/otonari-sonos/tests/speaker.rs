@@ -175,6 +175,7 @@ async fn answer(
                 "DesiredVolume",
                 "DesiredMute",
                 "NewPlayMode",
+                "CrossfadeMode",
                 "NewSleepTimerDuration",
             ]
             .iter()
@@ -721,6 +722,8 @@ async fn controls_reach_the_speaker() {
         repeat: Repeat::Off,
     };
     speaker.set_mode(mode).await.unwrap();
+    speaker.set_crossfade(true).await.unwrap();
+    speaker.set_crossfade(false).await.unwrap();
     speaker.set_sleep_timer(Some(90)).await.unwrap();
     speaker.set_sleep_timer(None).await.unwrap();
     speaker.join(&"RINCON_B".parse().unwrap()).await.unwrap();
@@ -735,6 +738,8 @@ async fn controls_reach_the_speaker() {
             "SetVolume 20",
             "SetMute 1",
             "SetPlayMode SHUFFLE_NOREPEAT",
+            "SetCrossfadeMode 1",
+            "SetCrossfadeMode 0",
             "ConfigureSleepTimer 01:30:00",
             "ConfigureSleepTimer",
             "SetAVTransportURI x-rincon:RINCON_B",
