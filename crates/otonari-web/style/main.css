@@ -1358,6 +1358,38 @@ input[type="search"] {
   font-size: 16px;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .run.moves {
+    --gap: 48px;
+    display: inline-flex;
+    gap: var(--gap);
+    vertical-align: top;
+    animation: pass 10s linear infinite;
+  }
+
+  :has(> .run.moves) {
+    text-overflow: clip;
+    mask-image: linear-gradient(to left, transparent, black 24px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run > [aria-hidden] {
+    display: none;
+  }
+}
+
+@keyframes pass {
+  0%,
+  20% {
+    transform: none;
+  }
+
+  100% {
+    transform: translateX(calc(-50% - var(--gap) / 2));
+  }
+}
+
 .stage .controls {
   justify-content: space-between;
   max-width: 360px;

@@ -263,3 +263,61 @@ test("bars stand still for whoever turns them off, also after a reload", async (
   await moves.click();
   await expect.poll(moving).toBe(4);
 });
+
+test("only a title that does not fit moves past, without a jump", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { tell } = await household(page);
+  await page.goto("/playing");
+  const heading = page.locator(".playing h1");
+  const moving = () => heading.evaluate((title) => title.getAnimations({ subtree: true }).length);
+  const play = (item) =>
+    tell({ event: "playback_changed", output: LIVING_ROOM, playback: { ...snapshot().outputs[0].playback, item } });
+  await expect(heading).toHaveText(songs[0].title);
+  expect(await moving()).toBe(0);
+
+  play(songs[6]);
+  await expect.poll(moving).toBe(1);
+  await expect(page.getByRole("heading", { name: songs[6].title, exact: true })).toBeVisible();
+  const [start, end] = await heading.evaluate((title) => {
+    const [animation] = title.getAnimations({ subtree: true });
+    const [first, second] = title.querySelectorAll(".run > span");
+    animation.pause();
+    animation.currentTime = 0;
+    const start = first.getBoundingClientRect().left;
+    animation.currentTime = animation.effect.getComputedTiming().duration - 0.01;
+    return [start, second.getBoundingClientRect().left];
+  });
+  expect(end).toBeCloseTo(start, 0);
+
+  play(songs[1]);
+  await expect(heading).toHaveText(songs[1].title);
+  await expect.poll(moving).toBe(0);
+});
+
+test("a title stops moving when the screen gets wide enough", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const first = snapshot();
+  first.outputs[0].playback.item = { ...songs[0], title: "A Title That Is a Bit Too Long" };
+  await household(page, { first });
+  await page.goto("/playing");
+  const moving = () => page.locator(".playing h1").evaluate((title) => title.getAnimations({ subtree: true }).length);
+  await expect.poll(moving).toBe(1);
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await expect.poll(moving).toBe(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(moving).toBe(1);
+});
+
+test("a long title is cut off for somebody who wants less motion", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const first = snapshot();
+  first.outputs[0].playback.item = songs[6];
+  await household(page, { first });
+  await page.goto("/playing");
+  const heading = page.locator(".playing h1");
+  await expect(heading.locator(".run > span")).toHaveCount(2);
+  await expect(heading.locator(".run > span").last()).toBeHidden();
+  await expect(heading).toHaveCSS("text-overflow", "ellipsis");
+  expect(await heading.evaluate((title) => title.getAnimations({ subtree: true }).length)).toBe(0);
+});
