@@ -406,6 +406,12 @@ fn light_windows_draw() {
 fn search_shows_what_it_finds() {
     let mut app = on(Page::Search, Scheme::Dark, DESKTOP);
     draw(&mut app, "search-empty", None);
+    let alex = "alex".parse().unwrap();
+    for text in ["rain", "evergreen", "mira halden"] {
+        app.prefs.searches.remember(&alex, text);
+    }
+    let messages = draw(&mut app, "search-earlier", Some("rain"));
+    assert!(matches!(messages.as_slice(), [Message::SearchAgain(text)] if text == "rain"));
     app.search.text = "evening".to_owned();
     app.search.results = Some(SearchResults::default());
     draw(&mut app, "search-nothing", None);
@@ -415,6 +421,11 @@ fn search_shows_what_it_finds() {
         artists: vec![entry("artist", 1, "Mira Halden", "")],
         playlists: playlists(),
     });
+    app.search.text = "eve".to_owned();
+    app.search.is_typed = true;
+    let messages = draw(&mut app, "search-typing", Some("evergreen"));
+    assert!(matches!(messages.as_slice(), [Message::SearchAgain(text)] if text == "evergreen"));
+    app.search.is_typed = false;
     let messages = draw(&mut app, "search", Some("The Slow Tide"));
     assert!(matches!(
         messages.as_slice(),

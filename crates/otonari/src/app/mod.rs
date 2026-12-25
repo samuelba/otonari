@@ -48,6 +48,8 @@ const CONTENT: &str = "content";
 const BESIDE: &str = "beside";
 /// How many of the songs played the most are on the first page.
 const MOST_PLAYED: usize = 5;
+/// Earlier searches to offer while somebody types.
+const OFFERED: usize = 5;
 const MIN_SIZE: Size = Size::new(360.0, 560.0);
 
 /// `folder` has the settings, and what the window remembers.
@@ -112,6 +114,11 @@ pub enum Message {
     Search(String),
     /// The text has not changed for a moment.
     SearchNow(u64),
+    /// The text is complete: somebody pressed enter, or left the field.
+    Searched,
+    /// Searches for something from before.
+    SearchAgain(String),
+    ForgetSearch(String),
     Found(u64, Result<Answer, String>),
     Play(Vec<MediaUri>, PlayMode),
     PlayAll(Shelf),
@@ -171,6 +178,8 @@ struct Seek {
 #[derive(Debug, Default)]
 struct Search {
     text: String,
+    /// Whether somebody still types, and earlier searches may cover the results.
+    is_typed: bool,
     /// Counts changes, so that late answers are told apart.
     generation: u64,
     results: Option<SearchResults>,
@@ -411,6 +420,21 @@ impl App {
     fn volume(&self, output: &Output) -> f32 {
         let turned = self.dials.value(&output.id);
         turned.unwrap_or_else(|| f32::from(output.volume.percent()))
+    }
+
+    /// Earlier searches to show below the field.
+    fn offered(&self) -> Vec<&str> {
+        let most = match (self.search.text.trim(), self.search.is_typed) {
+            ("", _) => usize::MAX,
+            (_, true) => OFFERED,
+            (_, false) => 0,
+        };
+        let Some(viewer) = self.viewer() else {
+            return Vec::new();
+        };
+        let mut offered = self.prefs.searches.matching(viewer, &self.search.text);
+        offered.truncate(most);
+        offered
     }
 
     fn shelf(&self, shelf: &Shelf) -> Option<&List> {

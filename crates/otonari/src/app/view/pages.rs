@@ -2,8 +2,10 @@
 
 use std::num::NonZeroU32;
 
-use iced::widget::{Column, Row, button, column, container, row, space, text, text_input};
-use iced::{Alignment, Length};
+use iced::widget::{
+    Column, Row, button, column, container, opaque, row, space, stack, text, text_input,
+};
+use iced::{Alignment, Length, Padding};
 use otonari_core::client::{List, MOODS, Made, PERIODS, Shelf, Subject};
 use otonari_core::{Action, Entry, Item, MediaKind, OutputId, Period, PlayMode};
 use otonari_design::{radius, space as gap};
@@ -14,6 +16,9 @@ use super::super::{App, CONTENT, MOST_PLAYED, Message, Page, SEARCH, art, widget
 use super::lists::Track;
 use super::menu::{offer, with_menu};
 use super::{Layout, View};
+
+/// How high an earlier search is.
+const EARLIER: f32 = 44.0;
 
 /// What is above a list.
 struct Head<'a> {
@@ -206,13 +211,58 @@ impl App {
         )
         .id(SEARCH)
         .on_input(Message::Search)
+        .on_submit(Message::Searched)
         .size(16)
         .padding([gap::M, gap::L])
         .style(move |_, status| look.input(status));
-        let mut page = column![field].spacing(gap::XL);
+        let results = container(self.results())
+            .padding(Padding::ZERO.top(gap::L))
+            .width(Length::Fill);
+        let offered = self.offered();
+        let below: View<'_> = if offered.is_empty() {
+            results.into()
+        } else {
+            #[allow(clippy::cast_precision_loss)] // a handful
+            let height = EARLIER * offered.len() as f32 + 2.0 * gap::XS;
+            // A stack is only as high as what is at its bottom.
+            let results = row![results, space().height(height)];
+            stack![results, self.earlier(offered)].into()
+        };
+        column![field, below].spacing(gap::S).into()
+    }
+
+    /// What was searched for before, on top of the results.
+    fn earlier<'a>(&'a self, searches: Vec<&'a str>) -> View<'a> {
+        let look = self.look;
+        let rows = searches.into_iter().map(|text| {
+            let shown = widget::shorten(text, self.width() - 110.0, 14.0);
+            let content = row![
+                widget::glyph(Icon::Earlier, 16.0, look.muted),
+                widget::line(shown, 14.0, look.text)
+            ];
+            let content = content.spacing(gap::M).align_y(Alignment::Center);
+            let again = button(container(content).center_y(Length::Fill))
+                .width(Length::Fill)
+                .height(EARLIER)
+                .padding([0.0, gap::M])
+                .on_press(Message::SearchAgain(text.to_owned()))
+                .style(move |_, status| look.ghost(status, false, radius::CONTROL));
+            let forget = Some(Message::ForgetSearch(text.to_owned()));
+            let forget = widget::icon_button(Icon::Remove, "Forget it", look, look.muted, forget);
+            row![again, forget].align_y(Alignment::Center).into()
+        });
+        let list = container(Column::with_children(rows))
+            .width(Length::Fill)
+            .padding(gap::XS)
+            .style(move |_| look.floating());
+        opaque(list)
+    }
+
+    fn results(&self) -> View<'_> {
+        let look = self.look;
         if let Some(error) = &self.search.error {
             let again = Message::Search(self.search.text.clone());
-            return page.push(self.trouble(error, Some(again))).into();
+            return self.trouble(error, Some(again));
         }
         let Some(found) = &self.search.results else {
             let hint = if self.search.loading {
@@ -220,7 +270,7 @@ impl App {
             } else {
                 "Find something to play."
             };
-            return page.push(widget::note(hint, look)).into();
+            return widget::note(hint, look);
         };
         let lists = [
             ("Artists", &found.artists),
@@ -229,8 +279,9 @@ impl App {
         ];
         if found.tracks.is_empty() && lists.iter().all(|(_, list)| list.is_empty()) {
             let nothing = format!("Nothing found for “{}”.", self.search.text.trim());
-            return page.push(widget::note(nothing, look)).into();
+            return widget::note(nothing, look);
         }
+        let mut page = Column::new().spacing(gap::XL);
         if !found.tracks.is_empty() {
             let tracks = found.tracks.iter().take(6).map(|item| self.single(item));
             let songs = column![

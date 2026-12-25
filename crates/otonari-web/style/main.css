@@ -1122,6 +1122,64 @@ input[type="search"] {
   appearance: none;
 }
 
+.finder {
+  position: relative;
+}
+
+.earlier {
+  position: absolute;
+  top: calc(100% + var(--space-xs));
+  right: 0;
+  left: 0;
+  z-index: 1;
+  display: none;
+  margin: 0;
+  padding: var(--space-xs);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 30%);
+  list-style: none;
+}
+
+.finder:focus-within .earlier {
+  display: block;
+}
+
+.earlier li {
+  display: flex;
+  align-items: center;
+}
+
+.earlier .line {
+  display: flex;
+  flex: 1;
+  gap: var(--space-m);
+  align-items: center;
+  min-width: 0;
+  min-height: var(--touch-target);
+  padding: 0 var(--space-m);
+  border-radius: var(--radius-control);
+  text-align: left;
+}
+
+.earlier .line .glyph {
+  flex: none;
+  color: var(--muted);
+}
+
+.earlier .line .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .earlier .line:hover {
+    background: var(--surface-3);
+  }
+}
+
 /* Rooms */
 
 .windows {

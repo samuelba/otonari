@@ -9,7 +9,7 @@ use std::sync::Arc;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use otonari_core::api::Setup;
-use otonari_core::client::{Dials, Followed, Menu, Presses, Shelves};
+use otonari_core::client::{Dials, Followed, Menu, Presses, Searches, Shelves};
 use otonari_core::{
     Action, Edit, Event, Item, MediaUri, Output, OutputId, Profile, ProfileId, Queue,
     SearchResults, State,
@@ -226,6 +226,9 @@ impl App {
             let done = api::tell("/api/logout", &()).await;
             if self.noted(done).is_ok() {
                 // Leaves nothing of the household behind.
+                self.prefs
+                    .update_untracked(|prefs| prefs.searches = Searches::default());
+                self.prefs.with_untracked(Prefs::save);
                 let _ = window().location().replace("/");
             }
         });
@@ -321,6 +324,9 @@ impl App {
             if new != Some(login(old)) {
                 self.shelves.update(|shelves| shelves.forget(id));
                 prefs::forget(id);
+            }
+            if new.is_none() {
+                self.prefs.update(|prefs| prefs.searches.forget(id));
             }
         }
         self.follow();

@@ -52,6 +52,7 @@ icons! {
     More => "ellipsis",
     Grip => "grip-vertical",
     Remove => "x",
+    Earlier => "clock",
     Delete => "trash-2",
     Plus => "plus",
     Done => "check",
