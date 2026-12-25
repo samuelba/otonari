@@ -147,7 +147,7 @@ test("another song does not take the player from the finger", async ({ browser }
   await pull(player(page).locator(".cover.big"), 60);
   const { playback } = snapshot().outputs[0];
   tell({ event: "playback_changed", output: LIVING_ROOM, playback: { ...playback, item: songs[2] } });
-  await expect(player(page).locator("h1")).toHaveText(songs[2].title);
+  await expect(player(page).getByRole("heading", { name: songs[2].title, exact: true })).toBeVisible();
   await rest();
   await letGo();
   await expect.poll(() => top(player(page))).toBeCloseTo(0, 0);
