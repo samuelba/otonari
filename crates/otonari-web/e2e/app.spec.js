@@ -68,6 +68,32 @@ for (const [device, viewport, path] of [
   });
 }
 
+for (const [device, viewport] of Object.entries({ PHONE, TABLET, DESKTOP })) {
+  test(`a long title does not widen the player on a ${device.toLowerCase()}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const first = snapshot();
+    const living = first.outputs.find(({ id }) => id === LIVING);
+    const title = `${songs[6].title}, `.repeat(4);
+    await household(page, { first });
+    await page.goto("/playing");
+    const player = page.locator(".playing");
+    await expect(player.getByRole("heading", { name: songs[0].title })).toBeVisible();
+    const places = () =>
+      player.evaluate((player) =>
+        [...player.querySelectorAll("header > *, .stage, .cover.big, .stage button, .stage input, .stage .number")].map((part) => {
+          const { left, right } = part.getBoundingClientRect();
+          return [Math.round(left), Math.round(right)];
+        }),
+      );
+    const before = await places();
+    living.playback = { ...living.playback, item: { ...songs[0], title, artist: title } };
+    await page.reload();
+    await expect(player.getByRole("heading", { name: songs[6].title })).toBeVisible();
+    expect(await places()).toEqual(before);
+    expect(Math.max(...before.flat())).toBeLessThanOrEqual(viewport.width);
+  });
+}
+
 for (const [device, viewport] of Object.entries({ PHONE, DESKTOP })) {
   test(`a tab that does not play says what to do on a ${device.toLowerCase()}`, async ({ page }) => {
     await page.setViewportSize(viewport);

@@ -1299,6 +1299,7 @@ input[type="search"] {
   z-index: 3;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-m);
   padding: calc(var(--margin) + env(safe-area-inset-top)) var(--margin)
     calc(var(--margin) + env(safe-area-inset-bottom));
@@ -1323,6 +1324,7 @@ input[type="search"] {
 
 .stage {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-l);
   align-content: center;
   justify-self: center;
@@ -1369,7 +1371,7 @@ input[type="search"] {
 
 @media (width >= 1100px) {
   .playing {
-    grid-template-columns: 55fr 45fr;
+    grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
     column-gap: var(--space-xl);
   }
 
