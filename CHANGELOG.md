@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.0](https://github.com/samuelba/otonari/compare/v0.2.0...v0.3.0) (2026-12-26)
+
+
+### Features
+
+* let the desktop app update itself (@samuelba) ([09c4eb3](https://github.com/samuelba/otonari/commit/09c4eb36896604f3bf03c01f38c3a86c6df7ce01))
+* show the page behind the player when it is pulled down (@samuelba) ([cae2435](https://github.com/samuelba/otonari/commit/cae2435a3ca718d54541818af0b8dacdfe1cac00))
+* slide the menu and the player up on phones (@samuelba) ([715c24b](https://github.com/samuelba/otonari/commit/715c24baa4b61b91d65c29365de5ac3392e478f8))
+
 ## [0.2.0](https://github.com/samuelba/otonari/compare/v0.1.1...v0.2.0) (2026-12-26)
 
 
