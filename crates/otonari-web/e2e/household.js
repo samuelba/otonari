@@ -1,4 +1,8 @@
 // A household that does not exist, told the way the server tells it.
+import { readFileSync } from "node:fs";
+
+// With another one the app loads itself again.
+const VERSION = readFileSync(new URL("../../../version.txt", import.meta.url), "utf8").trim();
 
 const id = (n) => String(n).padStart(22, "0");
 export const uri = (kind, n) => `spotify:${kind}:${id(n)}`;
@@ -146,7 +150,7 @@ export async function household(page, { first = snapshot(), setup = {}, queue = 
     const json = (json, status = 200) => route.fulfill({ status, json });
     switch (url.pathname) {
       case "/api/session":
-        return json({ version: process.env.OTONARI_VERSION ?? "0.1.0" });
+        return json({ version: process.env.OTONARI_VERSION ?? VERSION });
       case "/api/art":
         return route.fulfill({ contentType: "image/svg+xml", body: picture(url.searchParams.get("url")) });
       case "/api/queue":
