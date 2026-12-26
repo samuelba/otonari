@@ -169,7 +169,7 @@ pub fn Playing() -> impl IntoView {
             <PullPanel pull class="playing">
                 {backdrop}
                 <header>
-                    <IconButton icon=Icon::Down label="Close" press=close/>
+                    <IconButton icon=Icon::Down label="Close" press=move || pull.close()/>
                     <RoomLink/>
                     <A href="/queue" attr:class="icon" attr:aria-label="Queue" attr:title="Queue">
                         <Glyph icon=Icon::Queue/>

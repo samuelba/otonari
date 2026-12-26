@@ -99,6 +99,7 @@ pub fn MenuSheet() -> impl IntoView {
     let app = use_app();
     let sheet = NodeRef::<html::Dialog>::new();
     let pull = Pull::new(move || app.menu.set(None));
+    provide_context(pull);
     let subject = Memo::new(move |_| {
         app.menu
             .with(|menu| menu.as_ref().map(|menu| menu.subject.clone()))
@@ -241,9 +242,9 @@ fn Choices() -> impl IntoView {
 /// For fingers and screen readers, without a pointer to click beside it.
 #[component]
 fn Close() -> impl IntoView {
-    let app = use_app();
+    let pull: Pull = expect_context();
     view! {
-        <button type="button" class="close" on:click=move |_| app.menu.set(None)>
+        <button type="button" class="close" on:click=move |_| pull.close()>
             <Glyph icon=Icon::Remove/>"Close"
         </button>
     }

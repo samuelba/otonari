@@ -17,7 +17,9 @@ const QUICK: f64 = 0.5;
 /// In milliseconds. A finger that rests for longer is not quick any more.
 const REST: f64 = 80.0;
 /// As long as the transitions of pulled panels in the style.
-const SLIDE: Duration = Duration::from_millis(200);
+const SLIDE: Duration = Duration::from_millis(250);
+/// Where panels also slide without a finger that pulls them.
+const SLIDES: &str = "(pointer: coarse) and (prefers-reduced-motion: no-preference)";
 /// How long the page may take to remove a panel that has left.
 const GONE: Duration = Duration::from_millis(600);
 
@@ -103,13 +105,18 @@ impl Pull {
         let Some((panel, target)) = self.panel.get_untracked().zip(target) else {
             return false;
         };
-        let bottom = window().inner_height().ok().and_then(|it| it.as_f64());
-        let is_at_bottom =
-            bottom.is_some_and(|bottom| panel.get_bounding_client_rect().bottom() > bottom - 1.0);
         let is_taken = matches!(target.closest("input, .grip"), Ok(Some(_)));
         let mut parts = std::iter::successors(Some(target), |part| part.parent_element())
             .take_while(|part| panel.contains(Some(part)));
-        is_at_bottom && !is_taken && parts.all(|part| part.scroll_top() <= 0)
+        self.is_at_bottom() && !is_taken && parts.all(|part| part.scroll_top() <= 0)
+    }
+
+    fn is_at_bottom(self) -> bool {
+        let bottom = window().inner_height().ok().and_then(|it| it.as_f64());
+        let panel = self.panel.get_untracked();
+        panel
+            .zip(bottom)
+            .is_some_and(|(panel, bottom)| panel.get_bounding_client_rect().bottom() > bottom - 1.0)
     }
 
     fn moved(self, event: &PointerEvent) {
@@ -186,7 +193,20 @@ impl Pull {
         press.filter(|press| press.pointer == event.pointer_id())
     }
 
+    /// For the buttons that close the panel.
+    pub fn close(self) {
+        let slides = window().match_media(SLIDES).ok().flatten();
+        if slides.is_some_and(|it| it.matches()) && self.is_at_bottom() {
+            self.leave();
+        } else {
+            self.close.run(());
+        }
+    }
+
     fn leave(self) {
+        if self.place.get_untracked() == Place::Leaving {
+            return;
+        }
         self.place.set(Place::Leaving);
         // The panel may be gone by then, or open again.
         let is_leaving = move || self.place.try_get_untracked() == Some(Place::Leaving);

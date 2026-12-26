@@ -11,6 +11,8 @@ const player = (page) => page.locator(".playing");
 const top = async (locator) => (await locator.boundingBox()).y;
 const behind = (page) => page.locator(".shell > main");
 const handle = (locator) => locator.evaluate((it) => getComputedStyle(it, "::before").content !== "none");
+// Until it does not move any more.
+const settled = (locator) => locator.evaluate((it) => Promise.all(it.getAnimations().map((move) => move.finished)));
 // How much of the page is seen above the player.
 const GAP = 12;
 
@@ -38,6 +40,7 @@ async function withMenu(browser, viewport) {
   const it = await phone(browser, "/library/liked", viewport);
   await it.page.getByRole("button", { name: "More for Slow Tram Home" }).tap();
   await expect(menu(it.page).getByRole("button", { name: "Play now" })).toBeVisible();
+  await settled(panel(it.page));
   return it;
 }
 
@@ -45,6 +48,7 @@ async function withPlayer(browser) {
   const it = await phone(browser, "/library/liked");
   await it.page.locator(".mini .now").tap();
   await expect(player(it.page)).toBeVisible();
+  await settled(player(it.page));
   return it;
 }
 
@@ -111,10 +115,71 @@ test("panels for fingers have a handle", async ({ browser }) => {
   await context.close();
 });
 
+// Notes what begins to slide.
+const watch = (page) =>
+  page.evaluate(() => {
+    window.slid = [];
+    addEventListener("transitionrun", ({ target, propertyName }) => {
+      if (propertyName === "translate") slid.push(target.matches(".playing") ? "player" : "menu");
+    });
+  });
+const slid = (page) => page.evaluate(() => window.slid);
+
+test("panels for fingers slide up", async ({ browser }) => {
+  const { context, page } = await phone(browser, "/library/liked");
+  await watch(page);
+  await page.getByRole("button", { name: "More for Slow Tram Home" }).tap();
+  await expect.poll(() => slid(page)).toEqual(["menu"]);
+  await settled(panel(page));
+  const { y, height } = await panel(page).boundingBox();
+  expect(y + height).toBeCloseTo(PHONE.height, 0);
+  // The focus goes into the menu while that is still below the window.
+  await expect(menu(page).locator(":focus")).toHaveCount(1);
+  expect(await page.locator(".sheet").evaluate((it) => it.scrollTop)).toBe(0);
+  await page.keyboard.press("Escape");
+  await page.locator(".mini .now").tap();
+  await expect.poll(() => slid(page)).toEqual(["menu", "player"]);
+  await settled(player(page));
+  expect(await top(player(page))).toBeCloseTo(GAP, 0);
+  await context.close();
+});
+
+test("panels slide down when they are closed with a button", async ({ browser }) => {
+  const { context, page } = await withMenu(browser);
+  await watch(page);
+  await menu(page).getByRole("button", { name: "Close" }).tap();
+  await expect(menu(page)).toHaveCount(0);
+  expect(await slid(page)).toEqual(["menu"]);
+  await page.locator(".mini .now").tap();
+  await expect(player(page)).toBeVisible();
+  await settled(player(page));
+  // Twice, because that must not go back two pages.
+  await player(page).getByRole("button", { name: "Close" }).evaluate((it) => (it.click(), it.click()));
+  await expect(player(page)).toHaveCount(0);
+  expect(await slid(page)).toEqual(["menu", "player", "player"]);
+  await page.waitForTimeout(400);
+  await expect(page).toHaveURL(/library\/liked$/);
+  await context.close();
+});
+
+test("panels do not slide for whoever wants less motion", async ({ browser }) => {
+  const { context, page } = await phone(browser, "/library/liked");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await watch(page);
+  await page.locator(".mini .now").tap();
+  await expect(player(page)).toBeVisible();
+  expect(await top(player(page))).toBeCloseTo(GAP, 0);
+  await player(page).getByRole("button", { name: "Close" }).tap();
+  await expect(player(page)).toHaveCount(0);
+  expect(await slid(page)).toEqual([]);
+  await context.close();
+});
+
 test("a pointer sees no handle and no gap", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await household(page);
   await page.goto("/library/liked");
+  await watch(page);
   await page.getByRole("button", { name: "More for Slow Tram Home" }).click();
   await expect(menu(page)).toBeVisible();
   expect(await handle(panel(page))).toBe(false);
@@ -123,6 +188,9 @@ test("a pointer sees no handle and no gap", async ({ page }) => {
   await expect(player(page)).toBeVisible();
   expect(await handle(player(page))).toBe(false);
   expect(await top(player(page))).toBe(0);
+  await player(page).getByRole("button", { name: "Close" }).click();
+  await expect(player(page)).toHaveCount(0);
+  expect(await slid(page)).toEqual([]);
 });
 
 test("the page stays as it was behind the player", async ({ browser }) => {
@@ -137,6 +205,7 @@ test("the page stays as it was behind the player", async ({ browser }) => {
   await expect(row).toBeVisible();
   // Neither a key nor a screen reader gets there meanwhile.
   await expect(page.locator(".shell")).toHaveAttribute("inert");
+  await settled(player(page));
   await pull(player(page).locator(".cover.big"), 200);
   await letGo();
   await expect(player(page)).toHaveCount(0);
