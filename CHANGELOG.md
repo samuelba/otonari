@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0](https://github.com/samuelba/otonari/compare/v0.3.0...v0.4.0) (2026-12-26)
+
+
+### Features
+
+* switch moods on the page of a mood ([6aaaab8](https://github.com/samuelba/otonari/commit/6aaaab819b892194fab7eeb254aeb0e0305375fe))
+* switch moods on the page of a mood ([c826e42](https://github.com/samuelba/otonari/commit/c826e42c562707f577f28b5dcc748808e5f37b0e))
+
 ## [0.3.0](https://github.com/samuelba/otonari/compare/v0.2.0...v0.3.0) (2026-12-26)
 
 
