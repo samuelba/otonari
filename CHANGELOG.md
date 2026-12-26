@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/samuelba/otonari/compare/v0.1.1...v0.2.0) (2026-12-26)
+
+
+### Features
+
+* share the search history between devices (@samuelba) ([606064d](https://github.com/samuelba/otonari/commit/606064d191d18a46a0bda0e653a36c2fe816870e))
+
 ## [0.1.1](https://github.com/samuelba/otonari/compare/v0.1.0...v0.1.1) (2026-12-25)
 
 
