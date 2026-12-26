@@ -5,12 +5,9 @@
 
 ### Features
 
-* let the desktop app update itself ([42ea849](https://github.com/samuelba/otonari/commit/42ea849845b8eb87c6352de2b41f04a6dc2dfe9b))
-* let the desktop app update itself ([09c4eb3](https://github.com/samuelba/otonari/commit/09c4eb36896604f3bf03c01f38c3a86c6df7ce01))
-* show the page behind the player when it is pulled down ([b5eb77b](https://github.com/samuelba/otonari/commit/b5eb77b2090a1deb9ea4469104870b2393c61560))
-* show the page behind the player when it is pulled down ([cae2435](https://github.com/samuelba/otonari/commit/cae2435a3ca718d54541818af0b8dacdfe1cac00))
-* slide the menu and the player up on phones ([36fabb9](https://github.com/samuelba/otonari/commit/36fabb9d60b8539c71d8dab3725df8ba27a7eeb8))
-* slide the menu and the player up on phones ([715c24b](https://github.com/samuelba/otonari/commit/715c24baa4b61b91d65c29365de5ac3392e478f8))
+* let the desktop app update itself (@samuelba) ([09c4eb3](https://github.com/samuelba/otonari/commit/09c4eb36896604f3bf03c01f38c3a86c6df7ce01))
+* show the page behind the player when it is pulled down (@samuelba) ([cae2435](https://github.com/samuelba/otonari/commit/cae2435a3ca718d54541818af0b8dacdfe1cac00))
+* slide the menu and the player up on phones (@samuelba) ([715c24b](https://github.com/samuelba/otonari/commit/715c24baa4b61b91d65c29365de5ac3392e478f8))
 
 ## [0.2.0](https://github.com/samuelba/otonari/compare/v0.1.1...v0.2.0) (2026-12-26)
 
