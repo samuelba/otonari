@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use otonari_core::{DeviceId, Event, Output, OutputId, Playback, ProfileId, State};
+use otonari_core::{DeviceId, Event, Output, OutputId, Playback, ProfileId, Searches, State};
 use otonari_sonos::monitor::{self, Changed, Timing, Update};
 use otonari_sonos::{Network, Speaker};
 use otonari_spotify::quota::UsedUp;
@@ -82,7 +82,8 @@ impl Drop for Background {
     }
 }
 
-/// Locks are taken in this order: `state`, `settings`, `logins`, and any other one last.
+/// Locks are taken in this order: `searches`, `state`, `settings`, `logins`, and any other one
+/// last.
 #[derive(Debug)]
 pub(crate) struct Shared {
     pub store: Store,
@@ -92,6 +93,8 @@ pub(crate) struct Shared {
     /// Follows no redirects, so that it only talks to hosts that were checked.
     pub pictures: reqwest::Client,
     network: Network,
+    /// As saved. Everybody else reads those in `state`.
+    pub searches: Mutex<Searches>,
     state: Mutex<State>,
     settings: Mutex<Settings>,
     pub logins: Mutex<Logins>,
@@ -150,6 +153,12 @@ impl Engine {
             tracing::warn!(error, "cannot read what Spotify refuses");
             UsedUp::default()
         });
+        // Music matters more than them.
+        let searches = config.store.searches().unwrap_or_else(|error| {
+            let error = &error as &dyn std::error::Error;
+            tracing::warn!(error, "cannot read earlier searches");
+            Searches::default()
+        });
         let (changed, changes) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
             changed,
@@ -159,6 +168,7 @@ impl Engine {
             http: reqwest::Client::new(),
             pictures,
             network: network.clone(),
+            searches: Mutex::new(searches.clone()),
             state: Mutex::default(),
             settings: Mutex::new(settings),
             logins: Mutex::default(),
@@ -177,6 +187,7 @@ impl Engine {
         });
         shared.log_everybody_in();
         shared.publish_profiles();
+        shared.publish(|_| vec![Event::SearchesChanged { searches }]);
         if shared.settings().local.enabled {
             shared.start_soloist();
         }

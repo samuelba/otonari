@@ -76,7 +76,7 @@ echo -n 'your password' | argon2 "$(openssl rand -hex 16)" -id -k 19456 -t 2 -p 
 | `OTONARI_PASSWORD` | | The password or its Argon2id hash |
 | `OTONARI_PASSWORD_FILE` | | A file with one of them, instead |
 | `OTONARI_LISTEN` | `127.0.0.1:4700` | Where the web app is served |
-| `OTONARI_DATA` | `data` | Settings and logins. Keep it private: it holds the Spotify logins. Its folder `cache` has up to about 200 MB of covers and lists, which backups can leave out |
+| `OTONARI_DATA` | `data` | Settings, logins and earlier searches. Keep it private: it holds the Spotify logins. Its folder `cache` has up to about 200 MB of covers and lists, which backups can leave out |
 | `OTONARI_WEB` | `web` | The files of the web app |
 | `OTONARI_TRUST_PROXY` | `false` | Believe `X-Forwarded-For` |
 | `OTONARI_SONOS_HOST` | found by itself | One or more speakers, with commas between them |

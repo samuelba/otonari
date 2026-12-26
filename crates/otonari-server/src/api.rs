@@ -9,8 +9,8 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER, SET_COOKIE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use otonari_core::api::{
-    AgentKey, Ask, BeginLogin, Change, ChangePlaylist, EditPlaylists, Edited, Login, LoginPage,
-    PlaylistVersion, Problem, Save, Session, Setup, SonosAccount, sentence,
+    AgentKey, Ask, BeginLogin, Change, ChangePlaylist, EditPlaylists, Edited, KeepSearch, Login,
+    LoginPage, PlaylistVersion, Problem, Save, Session, Setup, SonosAccount, sentence,
 };
 use otonari_core::{Answer, Command, OutputId, Queue};
 use otonari_engine::EngineError;
@@ -138,6 +138,23 @@ pub async fn save(State(server): State<Arc<Server>>, Json(save): Json<Save>) -> 
         saved,
     } = save;
     server.engine.save(&profile, &media, saved).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn keep_search(
+    State(server): State<Arc<Server>>,
+    Json(search): Json<KeepSearch>,
+) -> Result<StatusCode> {
+    let KeepSearch {
+        profile,
+        text,
+        kept,
+    } = search;
+    if kept {
+        server.engine.keep_search(&profile, &text)?;
+    } else {
+        server.engine.forget_search(&profile, &text)?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

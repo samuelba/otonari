@@ -51,6 +51,15 @@ pub struct Save {
     pub saved: bool,
 }
 
+/// Keeps what `profile` searched for, or forgets it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeepSearch {
+    pub profile: ProfileId,
+    pub text: String,
+    pub kept: bool,
+}
+
 /// Changes the tracks of a playlist with the account of `profile`. The answer is a
 /// [`PlaylistVersion`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

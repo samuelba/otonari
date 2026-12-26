@@ -31,7 +31,7 @@ impl Engine {
     }
 
     pub fn add_person(&self, name: &str) -> Result<ProfileId, EngineError> {
-        self.shared.change_settings(|settings| {
+        let id = self.shared.change_settings(|settings| {
             let id = settings.new_id(name);
             settings.people.push(Person {
                 id: id.clone(),
@@ -41,7 +41,11 @@ impl Engine {
                 volume_cap: None,
             });
             Ok(id)
-        })
+        })?;
+        // Somebody with this ID may have been removed without theirs.
+        self.shared
+            .change_searches(|searches| Ok(searches.forget(&id)))?;
+        Ok(id)
     }
 
     pub fn remove_person(&self, id: &ProfileId) -> Result<(), EngineError> {
@@ -53,7 +57,9 @@ impl Engine {
             settings.people.retain(|person| person.id != *id);
             settings.rooms.retain(|_, owner| owner != id);
             Ok(())
-        })
+        })?;
+        self.shared
+            .change_searches(|searches| Ok(searches.forget(id)))
     }
 
     pub fn rename_person(&self, id: &ProfileId, name: &str) -> Result<(), EngineError> {

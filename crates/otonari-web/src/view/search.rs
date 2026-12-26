@@ -88,8 +88,8 @@ fn Earlier(field: NodeRef<Input>) -> impl IntoView {
         } else {
             OFFERED
         };
-        let prefs = app.prefs.read();
-        let searches = prefs.searches.matching(&viewer, &search.text);
+        let state = app.state.read();
+        let searches = state.searches().matching(&viewer, &search.text);
         let searches = searches.into_iter().take(most).map(ToOwned::to_owned);
         Some(searches.collect::<Vec<String>>())
     });
@@ -102,7 +102,7 @@ fn Earlier(field: NodeRef<Input>) -> impl IntoView {
             leave();
         };
         let forget = move || {
-            app.forget_search(&gone);
+            app.forget_search(gone.clone());
             // The button that had it is gone.
             if let Some(field) = field.get_untracked() {
                 let _ = field.focus();

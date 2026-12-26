@@ -119,6 +119,7 @@ async fn nothing_private_is_told_without_the_password() {
         (Method::POST, "/api/command"),
         (Method::POST, "/api/ask"),
         (Method::POST, "/api/save"),
+        (Method::POST, "/api/searches"),
         (Method::POST, "/api/change-playlist"),
         (Method::POST, "/api/edit-playlists"),
         (Method::POST, "/api/setup"),
@@ -327,6 +328,20 @@ async fn an_open_app_learns_about_changes() {
     let event = next().await;
     assert_eq!(event["event"], "profiles_changed");
     assert_eq!(event["profiles"][0]["name"], "Sam");
+    let search = json!({"profile": "sam", "text": "rain", "kept": true});
+    let (status, _) = site.post(&session, "/api/searches", search).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let event = next().await;
+    assert_eq!(event["event"], "searches_changed");
+    assert_eq!(event["searches"], json!({"sam": ["rain"]}));
+
+    let (mut other, _) = connect(PUBLIC, &session).await.unwrap();
+    let snapshot = other.next().await.unwrap().unwrap().into_text().unwrap();
+    let snapshot: Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(snapshot["searches"], json!({"sam": ["rain"]}));
+    let search = json!({"profile": "sam", "text": "rain", "kept": false});
+    site.post(&session, "/api/searches", search).await;
+    assert_eq!(next().await["searches"], json!({"sam": []}));
 }
 
 #[tokio::test]
@@ -403,6 +418,11 @@ async fn problems_are_told_as_sentences() {
     let save = json!({"profile": "sam", "media": [track], "saved": true});
     assert_eq!(
         site.post(&session, "/api/save", save).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let search = json!({"profile": "sam", "text": "rain", "kept": true});
+    assert_eq!(
+        site.post(&session, "/api/searches", search).await.0,
         StatusCode::NOT_FOUND
     );
     let playlist = "spotify:playlist:0000000000000000000001";

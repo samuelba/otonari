@@ -1,11 +1,12 @@
-//! Settings, logins and what Spotify refuses for now, on disk and readable only by their owner.
+//! Settings, logins, earlier searches and what Spotify refuses for now, on disk and readable only by
+//! their owner.
 
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use otonari_core::ProfileId;
+use otonari_core::{ProfileId, Searches};
 use otonari_spotify::Tokens;
 use otonari_spotify::quota::UsedUp;
 use serde::Serialize;
@@ -69,6 +70,18 @@ impl Store {
 
     pub fn save_used_up(&self, used_up: &UsedUp) -> io::Result<()> {
         write(&self.quota_path(), used_up)
+    }
+
+    pub fn searches(&self) -> io::Result<Searches> {
+        Ok(read(&self.searches_path())?.unwrap_or_default())
+    }
+
+    pub fn save_searches(&self, searches: &Searches) -> io::Result<()> {
+        write(&self.searches_path(), searches)
+    }
+
+    fn searches_path(&self) -> PathBuf {
+        self.directory.join("searches.json")
     }
 
     fn quota_path(&self) -> PathBuf {
