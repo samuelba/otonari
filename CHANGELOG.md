@@ -5,8 +5,7 @@
 
 ### Features
 
-* share the search history between devices ([670eee4](https://github.com/samuelba/otonari/commit/670eee45785784861e69bac56a2b7eaed1b0284d))
-* share the search history between devices ([606064d](https://github.com/samuelba/otonari/commit/606064d191d18a46a0bda0e653a36c2fe816870e))
+* share the search history between devices (@samuelba) ([606064d](https://github.com/samuelba/otonari/commit/606064d191d18a46a0bda0e653a36c2fe816870e))
 
 ## [0.1.1](https://github.com/samuelba/otonari/compare/v0.1.0...v0.1.1) (2026-12-25)
 
