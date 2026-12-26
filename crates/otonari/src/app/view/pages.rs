@@ -7,7 +7,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Length, Padding};
 use otonari_core::client::{List, MOODS, Made, PERIODS, Shelf, Subject};
-use otonari_core::{Action, Entry, Item, MediaKind, OutputId, Period, PlayMode};
+use otonari_core::{Action, Entry, Item, MediaKind, Mood, OutputId, Period, PlayMode};
 use otonari_design::{radius, space as gap};
 
 use super::super::icon::Icon;
@@ -47,7 +47,8 @@ impl App {
             if shelf == Shelf::Recent {
                 let mixes = self.made_section("Top mixes", &self.mixes());
                 let stations = self.made_section("Stations", &self.stations());
-                page = page.push(self.moods()).push(mixes).push(stations);
+                let moods = column![widget::heading("Moods", look), self.moods(None)];
+                page = page.push(moods.spacing(gap::M)).push(mixes).push(stations);
             }
         }
         page.into()
@@ -74,17 +75,14 @@ impl App {
         (!all.is_empty()).then(|| content.into())
     }
 
-    fn moods(&self) -> View<'_> {
-        let look = self.look;
+    fn moods(&self, current: Option<Mood>) -> View<'_> {
         let moods = MOODS.map(|mood| {
             let page = Page::Made(Made::mood(mood));
-            widget::pill(mood.name(), false, look, Message::Go(page))
+            let chosen = current == Some(mood);
+            widget::pill(mood.name(), chosen, self.look, Message::Go(page))
         });
         let moods = Row::with_children(moods).spacing(gap::S);
-        let moods = moods.wrap().vertical_spacing(gap::S);
-        column![widget::heading("Moods", look), moods]
-            .spacing(gap::M)
-            .into()
+        moods.wrap().vertical_spacing(gap::S).into()
     }
 
     fn section(&self, shelf: &Shelf) -> Option<View<'_>> {
@@ -424,17 +422,26 @@ impl App {
             .wrap()
             .vertical_spacing(gap::S)
         });
-        let is_mood = matches!(made.shelf, Shelf::Mood(_));
+        let mood = match made.shelf {
+            Shelf::Mood(mood) => Some(mood),
+            _ => None,
+        };
         let head = Head {
             kind: made.kind,
             title: &made.title,
             subtitle: &made.subtitle,
-            cover: (!is_mood).then(|| self.head_cover(self.art_of(made).as_ref(), false)),
+            cover: mood
+                .is_none()
+                .then(|| self.head_cover(self.art_of(made).as_ref(), false)),
             actions: row![actions].into(),
         };
-        column![self.head(head), self.contents(&made.shelf, list)]
-            .spacing(gap::L)
-            .into()
+        column![
+            self.head(head),
+            mood.map(|mood| self.moods(Some(mood))),
+            self.contents(&made.shelf, list)
+        ]
+        .spacing(gap::L)
+        .into()
     }
 
     /// The songs of a mix change, and somebody else has others.

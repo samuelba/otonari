@@ -401,6 +401,18 @@ fn a_mood_has_playlists_and_nothing_to_play_at_once() {
 }
 
 #[test]
+fn a_mood_leads_to_the_others_and_back_leaves_them_all() {
+    let mut app = on(Page::Home, DESKTOP);
+    click(&mut app, "Chill");
+    for name in ["Party", "Road trip"] {
+        click(&mut app, name);
+        assert!(matches!(&app.page, Page::Made(made) if made.title == name));
+    }
+    let _ = app.update(Message::Back);
+    assert_eq!(app.page, Page::Home);
+}
+
+#[test]
 fn a_mix_has_the_cover_of_whose_library_is_shown() {
     let mut app = on(Page::Home, DESKTOP);
     click(&mut app, "Past year");
