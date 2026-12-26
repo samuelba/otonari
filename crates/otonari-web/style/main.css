@@ -1355,9 +1355,9 @@ input[type="search"] {
   position: fixed;
   inset: 0;
   z-index: 3;
-  overflow: hidden;
+  overflow: clip;
   background: rgb(0 0 0 / 50%);
-  transition: background 200ms ease-out;
+  transition: background 250ms ease-out;
 }
 
 .over.leaving {
@@ -1376,7 +1376,7 @@ input[type="search"] {
   overflow: hidden auto;
   background: var(--background);
   isolation: isolate;
-  transition: translate 200ms ease-out;
+  transition: translate 250ms ease-out;
 }
 
 @media (pointer: coarse) {
@@ -1782,10 +1782,11 @@ input[type="search"] {
   max-height: none;
   padding: 0;
   border: 0;
-  overflow: hidden;
+  /* Not even the focus scrolls it while the panel slides up. */
+  overflow: clip;
   color: inherit;
   background: rgb(0 0 0 / 50%);
-  transition: background 200ms ease-out;
+  transition: background 250ms ease-out;
 }
 
 .sheet.leaving {
@@ -1811,12 +1812,27 @@ input[type="search"] {
   padding: var(--space-l) var(--space-l) calc(var(--space-l) + env(safe-area-inset-bottom));
   border-radius: var(--radius-floating) var(--radius-floating) 0 0;
   background: var(--surface-2);
-  transition: translate 200ms ease-out;
+  transition: translate 250ms ease-out;
 }
 
 .playing.pulled,
 .sheet > .pulled {
   transition: none;
+}
+
+/* Panels for fingers slide up when they open. */
+@media (pointer: coarse) {
+  @starting-style {
+    .over,
+    .sheet[open] {
+      background: transparent;
+    }
+
+    .playing,
+    .sheet[open] > div {
+      translate: 0 100%;
+    }
+  }
 }
 
 .sheet .about,
