@@ -10,6 +10,7 @@ pub mod media;
 pub mod output;
 pub mod playback;
 pub mod profile;
+pub mod searches;
 pub mod state;
 pub mod volume;
 
@@ -23,5 +24,6 @@ pub use media::{MediaKind, MediaUri};
 pub use output::{DeviceId, InvalidOutputId, Output, OutputId};
 pub use playback::{Cause, Item, Playback, Repeat, Status, Trouble};
 pub use profile::{InvalidProfileId, Profile, ProfileId};
+pub use searches::Searches;
 pub use state::{Event, State};
 pub use volume::{InvalidVolume, Volume};

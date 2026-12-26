@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::{MediaUri, ProfileId};
 
 const KEPT: usize = 8;
+/// In letters. Whatever is longer was pasted by mistake.
+const LONGEST: usize = 200;
 
 /// The newest first, for each person.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -31,7 +33,8 @@ impl Searches {
         let text = text.trim();
         let known = self.0.get(profile);
         let is_newest = known.and_then(|known| known.first()).map(String::as_str) == Some(text);
-        if text.is_empty() || is_newest || text.parse::<MediaUri>().is_ok() {
+        let is_too_long = text.chars().count() > LONGEST;
+        if text.is_empty() || is_newest || is_too_long || text.parse::<MediaUri>().is_ok() {
             return false;
         }
         self.remove(profile, text);
@@ -41,16 +44,20 @@ impl Searches {
         true
     }
 
-    pub fn remove(&mut self, profile: &ProfileId, text: &str) {
+    /// Returns whether it was there.
+    pub fn remove(&mut self, profile: &ProfileId, text: &str) -> bool {
         let removed = text.to_lowercase();
-        if let Some(known) = self.0.get_mut(profile) {
-            known.retain(|text| text.to_lowercase() != removed);
-        }
+        let Some(known) = self.0.get_mut(profile) else {
+            return false;
+        };
+        let before = known.len();
+        known.retain(|text| text.to_lowercase() != removed);
+        known.len() != before
     }
 
-    /// Forgets everything of somebody who is gone.
-    pub fn forget(&mut self, profile: &ProfileId) {
-        self.0.remove(profile);
+    /// Forgets everything of somebody who is gone. Returns whether there was anything.
+    pub fn forget(&mut self, profile: &ProfileId) -> bool {
+        self.0.remove(profile).is_some()
     }
 }
 
@@ -76,7 +83,8 @@ mod tests {
         assert_eq!(searches.matching(&sam(), ""), ["RAIN", "Harbour Choir"]);
         assert!(!searches.remember(&sam(), "RAIN"), "it is there already");
         assert!(!searches.remember(&sam(), "  "));
-        searches.remove(&sam(), "rain");
+        assert!(searches.remove(&sam(), "rain"));
+        assert!(!searches.remove(&sam(), "rain"), "it is gone already");
         assert_eq!(searches.matching(&sam(), ""), ["Harbour Choir"]);
     }
 
@@ -109,6 +117,13 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_text_is_not_kept() {
+        let (longest, longer) = ("ä".repeat(LONGEST), "ä".repeat(LONGEST + 1));
+        let searches = after(&[&longest, &longer]);
+        assert_eq!(searches.matching(&sam(), ""), [longest]);
+    }
+
+    #[test]
     fn everybody_has_their_own() {
         let kids: ProfileId = "kids".parse().unwrap();
         let mut searches = after(&["rain"]);
@@ -117,7 +132,8 @@ mod tests {
         let json = serde_json::to_string(&searches).unwrap();
         assert_eq!(json, r#"{"kids":["fox"],"sam":["rain"]}"#);
         assert_eq!(serde_json::from_str::<Searches>(&json).unwrap(), searches);
-        searches.forget(&sam());
+        assert!(searches.forget(&sam()));
+        assert!(!searches.forget(&sam()));
         assert_eq!(searches.matching(&sam(), ""), [""; 0]);
         assert_eq!(searches.matching(&kids, ""), ["fox"]);
     }

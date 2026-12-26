@@ -81,6 +81,7 @@ impl Server {
             .route("/api/command", post(api::command))
             .route("/api/ask", post(api::ask))
             .route("/api/save", post(api::save))
+            .route("/api/searches", post(api::keep_search))
             .route("/api/change-playlist", post(api::change_playlist))
             .route("/api/edit-playlists", post(api::edit_playlists))
             .route("/api/queue", get(api::queue))

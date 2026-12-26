@@ -2,8 +2,7 @@
 
 use std::path::Path;
 
-use otonari_core::client::Searches;
-use otonari_core::{OutputId, ProfileId};
+use otonari_core::{OutputId, ProfileId, Searches};
 use otonari_design::Scheme;
 use serde::{Deserialize, Serialize};
 

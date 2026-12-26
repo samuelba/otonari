@@ -6,7 +6,6 @@ mod made;
 mod menu;
 mod pressed;
 mod room;
-mod searches;
 mod shelf;
 mod sort;
 
@@ -15,7 +14,6 @@ pub use made::{MOODS, Made, PERIODS};
 pub use menu::{Choice, Menu, Stage, Subject, edit_begun, edit_done, save_done};
 pub use pressed::{Presses, foresee, outcome};
 pub use room::{Followed, Place, explain, hint, silence};
-pub use searches::Searches;
 pub use shelf::{HOME, List, Shelf, Shelves};
 pub use sort::{aside, edge_speed, landing};
 

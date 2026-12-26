@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{LocalPlayer, Output, OutputId, Playback, Profile, ProfileId, Volume};
+use crate::{LocalPlayer, Output, OutputId, Playback, Profile, ProfileId, Searches, Volume};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -16,6 +16,8 @@ pub enum Event {
         /// `None` where Otonari cannot play itself, such as on a server.
         #[serde(default)]
         local: Option<LocalPlayer>,
+        #[serde(default)]
+        searches: Searches,
         /// The engine's Unix time in milliseconds, for clients whose clock differs.
         now_ms: u64,
     },
@@ -44,6 +46,9 @@ pub enum Event {
     LocalChanged {
         local: Option<LocalPlayer>,
     },
+    SearchesChanged {
+        searches: Searches,
+    },
     /// From a newer engine. Changes nothing.
     #[serde(other)]
     Unknown,
@@ -54,6 +59,7 @@ pub struct State {
     outputs: BTreeMap<OutputId, Output>,
     profiles: BTreeMap<ProfileId, Profile>,
     local: Option<LocalPlayer>,
+    searches: Searches,
 }
 
 impl State {
@@ -69,11 +75,17 @@ impl State {
         self.local.as_ref()
     }
 
+    /// What was searched for in the web app, on any device.
+    pub const fn searches(&self) -> &Searches {
+        &self.searches
+    }
+
     pub fn snapshot(&self, now_ms: u64) -> Event {
         Event::Snapshot {
             outputs: self.outputs.values().cloned().collect(),
             profiles: self.profiles.values().cloned().collect(),
             local: self.local.clone(),
+            searches: self.searches.clone(),
             now_ms,
         }
     }
@@ -87,9 +99,11 @@ impl State {
                 outputs,
                 profiles,
                 local,
+                searches,
                 ..
             } => Self {
                 local,
+                searches,
                 outputs: outputs
                     .into_iter()
                     .map(|output| (output.id.clone(), output))
@@ -123,6 +137,7 @@ impl State {
                 ..self
             },
             Event::LocalChanged { local } => Self { local, ..self },
+            Event::SearchesChanged { searches } => Self { searches, ..self },
             Event::QueueChanged { .. } | Event::Unknown => self,
         }
     }
@@ -289,11 +304,13 @@ mod tests {
 
     #[test]
     fn a_snapshot_survives_json() {
-        let state = household(&[("office", None), ("kitchen", Some("office"))]).apply(
-            Event::ProfilesChanged {
+        let mut searches = Searches::default();
+        searches.remember(&"kids".parse().unwrap(), "fox");
+        let state = household(&[("office", None), ("kitchen", Some("office"))])
+            .apply(Event::ProfilesChanged {
                 profiles: vec![profile("kids", Some(25))],
-            },
-        );
+            })
+            .apply(Event::SearchesChanged { searches });
         let json = serde_json::to_string(&state.snapshot(1_000)).unwrap();
         assert!(json.contains(r#""event":"snapshot""#));
         assert_eq!(

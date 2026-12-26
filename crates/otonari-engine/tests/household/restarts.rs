@@ -132,3 +132,62 @@ async fn covers_of_a_queue_are_kept_and_those_of_a_radio_are_not() {
         assert_eq!(home.world.lock().unwrap().covers, count, "{url}");
     }
 }
+
+#[tokio::test]
+async fn searches_are_kept_until_their_person_is_gone() {
+    let mut home = Home::set_up().await;
+    let (sam, kids) = (profile("sam"), profile("kids"));
+    let kept = |home: &Home, who| {
+        let state = home.engine.state();
+        let kept = state.searches().matching(who, "");
+        kept.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    for text in ["rain", "tram", "rain"] {
+        home.engine.keep_search(&sam, text).unwrap();
+    }
+    home.engine.keep_search(&kids, "fox").unwrap();
+    restart(&mut home).await;
+    assert_eq!(kept(&home, &sam), ["rain", "tram"]);
+    home.engine.forget_search(&sam, "tram").unwrap();
+    home.engine.remove_person(&kids).unwrap();
+    let error = home.engine.keep_search(&kids, "fox");
+    assert!(matches!(error, Err(EngineError::UnknownProfile(_))));
+    restart(&mut home).await;
+    assert_eq!(kept(&home, &sam), ["rain"]);
+    assert!(kept(&home, &kids).is_empty());
+}
+
+#[tokio::test]
+async fn damaged_searches_do_not_keep_the_engine_from_starting() {
+    let mut home = Home::set_up().await;
+    let path = home.directory.path().join("searches.json");
+    std::fs::write(&path, "nonsense").unwrap();
+    restart(&mut home).await;
+    let sam = profile("sam");
+    assert!(home.engine.state().searches().matching(&sam, "").is_empty());
+    home.engine.keep_search(&sam, "rain").unwrap();
+    assert_eq!(
+        home.config.store.searches().unwrap().matching(&sam, ""),
+        ["rain"]
+    );
+}
+
+#[tokio::test]
+async fn nobody_gets_the_searches_of_somebody_before_them() {
+    let home = Home::set_up().await;
+    let kids = profile("kids");
+    let kept = || {
+        let state = home.engine.state();
+        state.searches().matching(&kids, "").len()
+    };
+    home.engine.keep_search(&kids, "fox").unwrap();
+    let in_the_way = home.directory.path().join("searches.new");
+    std::fs::create_dir(&in_the_way).unwrap();
+    let error = home.engine.keep_search(&kids, "rain");
+    assert!(matches!(error, Err(EngineError::Store(_))));
+    assert_eq!(kept(), 1, "what is not saved is not shown");
+    home.engine.remove_person(&kids).unwrap_err();
+    std::fs::remove_dir(&in_the_way).unwrap();
+    assert_eq!(home.engine.add_person("Kids").unwrap(), kids);
+    assert_eq!(kept(), 0);
+}

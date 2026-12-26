@@ -99,7 +99,7 @@ pub fn searcher<'a>(state: &'a State, wanted: Option<&str>) -> Result<&'a Profil
 
 #[cfg(test)]
 mod tests {
-    use otonari_core::{Event, Playback, Volume};
+    use otonari_core::{Event, Playback, Searches, Volume};
 
     use super::*;
 
@@ -124,6 +124,7 @@ mod tests {
         State::default().apply(Event::Snapshot {
             now_ms: 0,
             local: None,
+            searches: Searches::default(),
             profiles: vec![person("alex", "Alex", true), person("kids", "Kids", true)],
             outputs: vec![
                 room("sonos:R1", "Kids' Bedroom"),

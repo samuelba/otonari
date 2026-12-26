@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use otonari_core::api::{Ask, ChangePlaylist, PlaylistVersion, Save};
+use otonari_core::api::{Ask, ChangePlaylist, KeepSearch, PlaylistVersion, Save};
 use otonari_core::client::{Shelf, Shelves};
 use otonari_core::{
     Action, Answer, Entry, MediaKind, MediaUri, OutputId, PlaylistChange, ProfileId, Query, Queue,
@@ -193,15 +193,31 @@ impl App {
             return;
         };
         let text = self.search.with_untracked(|search| search.text.clone());
-        self.prefs
-            .maybe_update(|prefs| prefs.searches.remember(&viewer, &text));
+        let mut searches = self.state.with_untracked(|state| state.searches().clone());
+        if searches.remember(&viewer, &text) {
+            self.change_searches(viewer, text, true);
+        }
     }
 
-    pub fn forget_search(self, text: &str) {
+    pub fn forget_search(self, text: String) {
         if let Some(viewer) = self.viewer.get_untracked() {
-            self.prefs
-                .update(|prefs| prefs.searches.remove(&viewer, text));
+            self.change_searches(viewer, text, false);
         }
+    }
+
+    /// The server tells every device about it, also this one.
+    fn change_searches(self, profile: ProfileId, text: String, kept: bool) {
+        let search = KeepSearch {
+            profile,
+            text,
+            kept,
+        };
+        spawn_local(async move {
+            let done = api::tell("/api/searches", &search).await;
+            if let Err(error) = self.noted(done) {
+                self.say(error);
+            }
+        });
     }
 
     pub(super) fn look_up(self) {

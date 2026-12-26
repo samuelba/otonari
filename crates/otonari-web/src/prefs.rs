@@ -1,7 +1,6 @@
 //! What this browser remembers.
 
 use leptos::prelude::window;
-use otonari_core::client::Searches;
 use otonari_core::{Entry, MediaUri, OutputId, ProfileId};
 use serde::{Deserialize, Serialize};
 
@@ -29,7 +28,6 @@ pub struct Prefs {
     pub output: Option<OutputId>,
     /// The first-start screen was left, maybe without a Spotify account.
     pub welcomed: bool,
-    pub searches: Searches,
 }
 
 impl Prefs {

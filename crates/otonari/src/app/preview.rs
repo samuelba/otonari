@@ -10,7 +10,8 @@ use otonari_core::api::SonosAccount;
 use otonari_core::client::{Made, Shelf};
 use otonari_core::{
     Answer, Entry, Event, Item, LocalPlayer, LocalStage, MediaUri, Mood, Order, Output, OutputId,
-    Page as Part, Period, Playback, Profile, Queue, Repeat, SearchResults, State, Status, Volume,
+    Page as Part, Period, Playback, Profile, Queue, Repeat, SearchResults, Searches, State, Status,
+    Volume,
 };
 use otonari_design::Scheme;
 
@@ -146,6 +147,7 @@ fn household() -> Event {
             until: Some(now_ms() / 1000 + 5 * 24 * 60 * 60 + 60),
             profile: Some("alex".parse().unwrap()),
         }),
+        searches: Searches::default(),
         now_ms: now_ms(),
     }
 }

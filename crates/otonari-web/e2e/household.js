@@ -66,6 +66,7 @@ export const snapshot = () => ({
   event: "snapshot",
   now_ms: Date.now(),
   local: null,
+  searches: {},
   profiles: [person("alex", "Alex"), person("kids", "Kids", { volume_cap: 25 })],
   outputs: [
     room("sonos:RINCON_1", "Living Room", 32, {
@@ -132,10 +133,11 @@ const picture = (url) => {
 // Answers for the server. Returns what the page asked for, and a way to tell it something.
 export async function household(page, { first = snapshot(), setup = {}, queue = {}, refuse } = {}) {
   const sent = [];
+  let searches = first.searches ?? {};
   let socket;
   await page.routeWebSocket("**/api/events", (route) => {
     socket = route;
-    route.send(JSON.stringify(first));
+    route.send(JSON.stringify({ ...first, searches }));
   });
   await page.route("**/api/**", async (route) => {
     const request = route.request();
@@ -176,11 +178,17 @@ export async function household(page, { first = snapshot(), setup = {}, queue = 
     switch (url.pathname) {
       case "/api/change-playlist":
         return json({ version: "second" });
+      case "/api/searches": {
+        const others = (searches[body.profile] ?? []).filter((text) => text !== body.text);
+        searches = { ...searches, [body.profile]: body.kept ? [body.text, ...others] : others };
+        socket.send(JSON.stringify({ event: "searches_changed", searches }));
+        return route.fulfill({ status: 204 });
+      }
       case "/api/edit-playlists":
         return json({ playlist: body.edit.playlist ?? uri("playlist", 9) });
       default:
         return route.fulfill({ status: 204 });
     }
   });
-  return { sent, tell: (event) => socket.send(JSON.stringify(event)), drop: () => socket.close() };
+  return { sent, searches: () => searches, tell: (event) => socket.send(JSON.stringify(event)), drop: () => socket.close() };
 }

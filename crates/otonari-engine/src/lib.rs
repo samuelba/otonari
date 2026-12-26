@@ -13,6 +13,7 @@ mod local;
 mod logins;
 mod pace;
 mod play;
+mod searches;
 pub mod settings;
 mod setup;
 mod sonos;
