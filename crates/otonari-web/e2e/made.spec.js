@@ -97,6 +97,23 @@ test("a mood shows playlists, each once", async ({ page }) => {
   await expect(page.getByRole("main").getByRole("button", { name: "Save as a playlist" })).toHaveCount(0);
 });
 
+test("a mood leads to the others, and back leaves them all", async ({ page }) => {
+  await household(page);
+  const queries = asked(page);
+  await page.goto("/");
+  const moods = page.getByRole("navigation", { name: "Moods" });
+  await moods.getByRole("link", { name: "Chill" }).click();
+  for (const [name, mood] of [["Party", "party"], ["Road trip", "road_trip"]]) {
+    await moods.getByRole("link", { name }).click();
+    await expect(page).toHaveURL(new RegExp(`mood/${mood}$`));
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+    await expect(moods.locator("[aria-current=page]")).toHaveText([name]);
+    await expect.poll(() => queries).toContainEqual({ ask: "mood", mood, offset: 0 });
+  }
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByRole("heading", { name: "Jump back in" })).toBeVisible();
+});
+
 test("what does not exist is not found", async ({ page }) => {
   await household(page);
   for (const path of ["/mood/hangry", "/station/playlist/0000000000000000000001", "/station/track"]) {
