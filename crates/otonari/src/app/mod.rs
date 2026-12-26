@@ -6,6 +6,7 @@ mod menu;
 mod playing;
 mod pointed;
 mod prefs;
+mod release;
 mod settings;
 mod sortable;
 mod style;
@@ -17,6 +18,8 @@ mod widget;
 mod preview;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use iced::keyboard;
@@ -38,6 +41,7 @@ use crate::link::Link;
 use art::Covers;
 use menu::Pick;
 use prefs::Prefs;
+use release::{Renewal, Step};
 use settings::{Setting, Setup};
 use style::Look;
 
@@ -52,17 +56,28 @@ const MOST_PLAYED: usize = 5;
 const OFFERED: usize = 5;
 const MIN_SIZE: Size = Size::new(360.0, 560.0);
 
+/// What to do once the window is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    Quit,
+    /// An update is in place.
+    StartAgain,
+}
+
 /// `folder` has the settings, and what the window remembers.
-pub fn run(link: Link, folder: &Path) -> iced::Result {
+pub fn run(link: Link, folder: &Path) -> Result<Next, iced::Error> {
     let folder = folder.to_owned();
     let loaded = Prefs::load(&folder.join(PREFS));
     let size = Size::new(loaded.width, loaded.height).max(MIN_SIZE);
+    let restart = Arc::new(AtomicBool::new(false));
+    let asked = Arc::clone(&restart);
     let boot = move || {
-        let app = App::new(
+        let mut app = App::new(
             link.clone(),
             Prefs::load(&folder.join(PREFS)),
             Some(folder.clone()),
         );
+        app.renewal = Renewal::new(link.can_change(), Arc::clone(&asked));
         let start = app.start();
         (app, start)
     };
@@ -82,7 +97,12 @@ pub fn run(link: Link, folder: &Path) -> iced::Result {
             },
             ..window::Settings::default()
         })
-        .run()
+        .run()?;
+    Ok(if restart.load(Ordering::Relaxed) {
+        Next::StartAgain
+    } else {
+        Next::Quit
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,6 +178,7 @@ pub enum Message {
     /// Shows or hides what else a room can do.
     Expand(OutputId),
     Set(Setting),
+    Renew(Step),
     System(Scheme),
     Desktop(Control),
     Key(keyboard::Event),
@@ -227,6 +248,7 @@ pub struct App {
     /// Makes a mix into a playlist, until that is done.
     keeping: Option<Edit>,
     setup: Setup,
+    renewal: Renewal,
     /// Open while AI agents get in.
     door: Option<Door>,
     toast: Option<Toast>,
@@ -311,6 +333,7 @@ impl App {
             menu: None,
             keeping: None,
             setup,
+            renewal: Renewal::default(),
             door: None,
             toast: None,
             shown: watch::Sender::new(Shown::default()),
@@ -326,6 +349,7 @@ impl App {
             Task::run(self.link.clone().events(), Message::Told),
             Task::run(mpris::serve(self.shown.subscribe()), Message::Desktop),
             Task::perform(asked_to_stop(), |()| Message::Close),
+            Task::done(Message::Renew(Step::Due)),
         ])
     }
 
@@ -351,6 +375,7 @@ impl App {
             window::resize_events().map(|(_, size)| Message::Resized(size)),
             window::close_requests().map(|_| Message::Close),
             iced::event::listen_with(released),
+            iced::time::every(release::HOUR).map(|_| Message::Renew(Step::Due)),
             if moving {
                 iced::time::every(Duration::from_millis(500)).map(|_| Message::Tick)
             } else {

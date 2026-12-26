@@ -11,9 +11,11 @@
 # the Otonari next to it and downloads nothing.
 #
 # The download has to match the release's SHA256SUMS. With minisign or rsign installed, the
-# signature of SHA256SUMS is checked too.
+# signature of SHA256SUMS is checked too. An Otonari that updates itself has checked it already, and
+# passes the tarball's checksum in OTONARI_SHA256.
 #
-# It writes ~/.local/bin/otonari, and the desktop entry, metainfo and icons in ~/.local/share.
+# It writes ~/.local/bin/otonari, and the desktop entry, metainfo and icons in ~/.local/share. The
+# file otonari/install-method there tells Otonari that it can update itself.
 set -eu
 
 repo="https://github.com/samuelba/otonari"
@@ -23,6 +25,7 @@ public_key="RWTAUVeZMNSG9QJXK4ylfQJkUkd2jCaNpxcX0u4VTp/3YOpicmwGQiHe"
 bin_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
 binary="$bin_dir/otonari"
+mark="$data_dir/otonari/install-method"
 icons="scalable/apps/$app_id.svg symbolic/apps/$app_id-symbolic.svg"
 
 die() {
@@ -33,9 +36,10 @@ has() { command -v "$1" >/dev/null 2>&1; }
 
 fetch() { # URL FILE
     if has curl; then
-        curl -fsSL --proto '=https' -o "$2" "$1"
+        # Gives up when nothing arrives for a minute.
+        curl -fsSL --proto '=https' --connect-timeout 30 --speed-limit 1 --speed-time 60 -o "$2" "$1"
     elif has wget; then
-        wget -q -O "$2" "$1"
+        wget -q -T 60 -O "$2" "$1"
     else
         die "needs curl or wget"
     fi || die "cannot download $1. Nothing was installed."
@@ -84,10 +88,13 @@ download() { # DIR VERSION
 
     echo "Downloading Otonari $2 for $arch."
     fetch "$files/$bundle.tar.gz" "$1/$bundle.tar.gz"
-    fetch "$files/SHA256SUMS" "$1/SHA256SUMS"
-    fetch "$files/SHA256SUMS.minisig" "$1/SHA256SUMS.minisig"
-    check_signature "$1" "$2"
-    expected="$(awk -v name="$bundle.tar.gz" '$2 == name { print $1 }' "$1/SHA256SUMS")"
+    expected="${OTONARI_SHA256:-}"
+    if [ -z "$expected" ]; then
+        fetch "$files/SHA256SUMS" "$1/SHA256SUMS"
+        fetch "$files/SHA256SUMS.minisig" "$1/SHA256SUMS.minisig"
+        check_signature "$1" "$2"
+        expected="$(awk -v name="$bundle.tar.gz" '$2 == name { print $1 }' "$1/SHA256SUMS")"
+    fi
     [ -n "$expected" ] || die "$bundle.tar.gz is missing from the checksums. Nothing was installed."
     [ "$(sha256sum <"$1/$bundle.tar.gz" | awk '{ print $1 }')" = "$expected" ] ||
         die "the download does not match its checksum. Nothing was installed."
@@ -107,7 +114,7 @@ refresh() {
 
 uninstall() {
     [ -e "$binary" ] || die "Otonari is not in $bin_dir"
-    rm -f -- "$binary" "$data_dir/applications/$app_id.desktop" \
+    rm -f -- "$binary" "$mark" "$data_dir/applications/$app_id.desktop" \
         "$data_dir/metainfo/$app_id.metainfo.xml"
     for icon in $icons; do
         rm -f -- "$data_dir/icons/hicolor/$icon"
@@ -119,11 +126,11 @@ uninstall() {
 install_from() { # DIR
     installed="$("$1/otonari" --version)" || die "this Otonari does not run on this computer"
 
-    # Renamed over the old one, so an Otonari that is open keeps working.
     mkdir -p "$bin_dir" "$data_dir/applications" "$data_dir/metainfo"
-    cp "$1/otonari" "$binary.new"
-    chmod 755 "$binary.new"
-    mv -f "$binary.new" "$binary"
+    # A name of its own, because another installer may run at the same time.
+    new="$(mktemp "$binary.XXXXXX")"
+    cp "$1/otonari" "$new"
+    chmod 755 "$new"
     # With the full path it also starts when $bin_dir is not on the desktop's PATH.
     sed "s|^Exec=otonari|Exec=$binary|" "$1/packaging/$app_id.desktop" \
         >"$data_dir/applications/$app_id.desktop"
@@ -132,6 +139,13 @@ install_from() { # DIR
         mkdir -p "$data_dir/icons/hicolor/${icon%/*}"
         cp "$1/packaging/icons/hicolor/$icon" "$data_dir/icons/hicolor/$icon"
     done
+    # Logins are in the same folder, so nobody else gets to look into it.
+    (umask 077 && mkdir -p "${mark%/*}")
+    # Last, so that whatever fails before leaves the old one in place. Renamed over it, so an
+    # Otonari that is open keeps working.
+    mv -f "$new" "$binary"
+    printf 'method=script\nversion=%s\n' "${installed#otonari }" >"$mark" ||
+        echo "Otonari cannot update itself, because $mark cannot be written." >&2
     refresh
 
     echo "Installed $installed in $bin_dir."
@@ -163,6 +177,11 @@ main() {
         *[!A-Za-z0-9/._+-]*) die "cannot write a desktop entry for $binary: unusual characters" ;;
     esac
 
+    tmp=""
+    new=""
+    trap 'rm -rf -- ${tmp:+"$tmp"} ${new:+"$new"}' EXIT
+    trap 'exit 130' INT TERM
+
     # Piped into sh, $0 is not this file, and the current folder has nothing to do with it.
     case "$0" in
         install.sh | */install.sh)
@@ -187,8 +206,6 @@ main() {
     fi
 
     tmp="$(mktemp -d)"
-    trap 'rm -rf -- "$tmp"' EXIT
-    trap 'exit 130' INT TERM
     download "$tmp" "$version"
     install_from "$src"
 }

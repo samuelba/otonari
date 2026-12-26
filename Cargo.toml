@@ -18,6 +18,7 @@ otonari-mcp = { path = "crates/otonari-mcp" }
 otonari-soloist = { path = "crates/otonari-soloist" }
 otonari-sonos = { path = "crates/otonari-sonos" }
 otonari-spotify = { path = "crates/otonari-spotify" }
+otonari-update = { path = "crates/otonari-update" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 getrandom = "0.4"
 reqwest = { version = "0.13", default-features = false }

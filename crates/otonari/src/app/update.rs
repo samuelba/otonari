@@ -137,6 +137,7 @@ impl App {
                 self.expanded = (!is_open).then_some(room);
             }
             Message::Set(setting) => return self.set(setting),
+            Message::Renew(step) => return self.renew(step),
             Message::System(scheme) => {
                 self.system = Some(scheme);
                 self.dress();

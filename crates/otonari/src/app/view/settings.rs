@@ -464,12 +464,13 @@ impl App {
                 widget::secondary(Some(Icon::External), "Source", look, source)
             ]
             .align_y(Alignment::Center),
+            self.release_settings(),
             widget::note(
                 "Not made or endorsed by Spotify or Sonos. Icons by Lucide.",
                 look
             )
         ]
-        .spacing(gap::S);
+        .spacing(gap::L);
         self.section_card("About", None, content)
     }
 }

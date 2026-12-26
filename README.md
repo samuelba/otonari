@@ -59,8 +59,7 @@ Otonari is not made, endorsed or supported by Spotify or Sonos.
 curl -fsSL https://samuelba.dev/otonari/install.sh | sh
 ```
 
-This installs Otonari for you alone, without sudo, in `~/.local`. Run it again to update. To remove
-it:
+This installs Otonari for you alone, without sudo, in `~/.local`. To remove it:
 
 ```sh
 curl -fsSL https://samuelba.dev/otonari/install.sh | sh -s -- --uninstall
@@ -88,10 +87,20 @@ Then open Otonari. It explains how to get a client ID and finds the speakers in 
 itself. When a firewall keeps speakers from reporting changes, Otonari asks them every few seconds
 instead.
 
-Otonari does not update itself. To update, run the command again or install the newer package.
-
 For phones and tablets, run the [server](docs/server.md). Its image is
 `ghcr.io/samuelba/otonari`.
+
+### Updates
+
+Otonari asks GitHub for a newer release when it starts and once a day while it is open. When there
+is one, a notice offers **Update**, and then **Restart**. Nothing is installed unless it is signed
+with the release key. In **Settings → About**, **Look now** asks right away, and a switch
+turns the daily look off.
+
+From a terminal, `otonari self-update` does the same.
+
+This works when Otonari came from the command or the tarball above. With a package, the notice leads
+to the newer one. Version 0.2.0 and older do not update themselves: run the command again once.
 
 ### Check the download
 
