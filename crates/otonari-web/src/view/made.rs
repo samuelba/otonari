@@ -146,6 +146,8 @@ fn Known(shelf: Shelf) -> impl IntoView {
         >
             {actions}
         </Head>
+        // Going back leaves the moods, however many were looked at.
+        {is_mood.then(|| view! { <MoodLinks replace=true/> })}
         <Contents shelf=Signal::stored(shelf.get_value())/>
     }
 }
@@ -229,14 +231,20 @@ fn Tile(made: Made) -> impl IntoView {
 
 #[component]
 pub fn Moods() -> impl IntoView {
-    let mood = |mood| {
-        let href = href(&Shelf::Mood(mood)).unwrap_or_default();
-        view! { <A href attr:class="pill">{mood.name()}</A> }
-    };
     view! {
         <section>
             <h2>"Moods"</h2>
-            <nav class="pills" aria-label="Moods">{MOODS.map(mood)}</nav>
+            <MoodLinks replace=false/>
         </section>
     }
+}
+
+/// `replace` is whether they take the place of the current page in the history.
+#[component]
+fn MoodLinks(replace: bool) -> impl IntoView {
+    let mood = |mood| {
+        let href = href(&Shelf::Mood(mood)).unwrap_or_default();
+        view! { <A href attr:class="pill" prop:replace=replace>{mood.name()}</A> }
+    };
+    view! { <nav class="pills" aria-label="Moods">{MOODS.map(mood)}</nav> }
 }

@@ -212,7 +212,12 @@ impl App {
     }
 
     pub(super) fn go(&mut self, page: Page) -> Task<Message> {
-        if page != self.page {
+        let is_mood =
+            |page: &Page| matches!(page, Page::Made(made) if matches!(made.shelf, Shelf::Mood(_)));
+        if is_mood(&page) && is_mood(&self.page) {
+            // Going back leaves the moods, however many were looked at.
+            self.page = page;
+        } else if page != self.page {
             self.history.push(std::mem::replace(&mut self.page, page));
             if self.history.len() > HISTORY {
                 self.history.remove(0);
