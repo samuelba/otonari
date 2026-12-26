@@ -22,6 +22,7 @@ otonari-design.workspace = true
 otonari-engine.workspace = true
 otonari-mcp.workspace = true
 otonari-spotify.workspace = true
+otonari-update.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-std", "net", "rt-multi-thread", "signal"] }

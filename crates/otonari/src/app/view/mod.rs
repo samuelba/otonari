@@ -7,6 +7,7 @@ mod lists;
 mod menu;
 mod pages;
 mod player;
+mod release;
 mod rooms;
 mod settings;
 
@@ -87,7 +88,7 @@ impl App {
 
     fn shell(&self) -> View<'_> {
         let page = self.page();
-        match self.layout() {
+        let shell: View<'_> = match self.layout() {
             Layout::Phone => column![page, self.mini_player(), self.tabs()].into(),
             Layout::Tablet => column![
                 row![self.sidebar(false), page].height(Length::Fill),
@@ -104,7 +105,8 @@ impl App {
                 ]
                 .into()
             }
-        }
+        };
+        column![self.release_notice(), shell].into()
     }
 
     fn page(&self) -> View<'_> {

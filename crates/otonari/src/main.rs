@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use otonari_engine::{Config, Engine, Store, soloist};
+use otonari_update::Origin;
 use tracing_subscriber::EnvFilter;
 
 pub const APP_ID: &str = "dev.samuelba.Otonari";
@@ -35,6 +36,26 @@ struct Cli {
 enum Job {
     /// Connect an AI agent with the Otonari that is open. Agents start this themselves
     Mcp,
+    /// Install the latest release, when Otonari came from its install command
+    SelfUpdate,
+}
+
+async fn update_itself() -> anyhow::Result<()> {
+    let origin = Origin::of(&desktop::program::path()?);
+    let Origin::Script { installed } = origin else {
+        anyhow::bail!("Otonari did not come from its install command, update it the way it came");
+    };
+    let Some(release) = otonari_update::newer().await? else {
+        println!("Otonari {} is the latest version", otonari_update::CURRENT);
+        return Ok(());
+    };
+    let version = release.version;
+    if installed.is_none_or(|installed| installed < version) {
+        println!("Installing Otonari {version}…");
+        otonari_update::install(&version).await?;
+    }
+    println!("Otonari {version} is installed. If it is open, restart it to use this version");
+    Ok(())
 }
 
 fn main() -> anyhow::Result<()> {
@@ -51,8 +72,12 @@ fn main() -> anyhow::Result<()> {
     };
     let folder = cli.data.or_else(paths::data);
     let folder = folder.context("there is no home folder to keep the settings in")?;
-    if let Some(Job::Mcp) = cli.task {
-        return desktop::agent::relay(&folder);
+    match cli.task {
+        Some(Job::Mcp) => return desktop::agent::relay(&folder),
+        Some(Job::SelfUpdate) => {
+            return tokio::runtime::Runtime::new()?.block_on(update_itself());
+        }
+        None => {}
     }
     let store = Store::open(&folder).context("cannot open the settings folder")?;
     let runtime = tokio::runtime::Runtime::new()?;
@@ -82,5 +107,8 @@ fn main() -> anyhow::Result<()> {
     };
     let done = app::run(link, &folder);
     runtime.block_on(engine.close());
-    Ok(done?)
+    if done? == app::Next::StartAgain {
+        return Err(desktop::program::start_again()).context("cannot start Otonari again");
+    }
+    Ok(())
 }

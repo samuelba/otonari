@@ -41,6 +41,16 @@ and its tag, and let the next version take its place.
 - After the first image is published, make the package `otonari` public in its settings on GitHub.
   New packages are private.
 
+## What updates rely on
+
+An Otonari that updates itself takes these from the latest release, so later versions have to keep
+them:
+
+- `SHA256SUMS`, signed with the key in `packaging/minisign.pub` and the comment `otonari <version>`.
+  Every Otonari has the key inside. One with a new key cannot be reached from an older one.
+- `install.sh`, which reads `OTONARI_VERSION` and `OTONARI_SHA256` and takes `--force`.
+- The names of the tarballs.
+
 ## Trying the packages
 
 ```sh

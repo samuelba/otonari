@@ -27,6 +27,7 @@ impl Appearance {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[allow(clippy::struct_excessive_bools)] // each is a switch of its own
 pub struct Prefs {
     pub appearance: Appearance,
     /// The bars of a room that plays do not move.
@@ -40,6 +41,10 @@ pub struct Prefs {
     /// Whether AI agents on this computer get in.
     pub agent: bool,
     pub searches: Searches,
+    /// Looks for a newer Otonari every day.
+    pub daily_look: bool,
+    /// The release nobody wants to hear about.
+    pub skipped: Option<String>,
     pub width: f32,
     pub height: f32,
 }
@@ -54,6 +59,8 @@ impl Default for Prefs {
             welcomed: false,
             agent: false,
             searches: Searches::default(),
+            daily_look: true,
+            skipped: None,
             width: 1280.0,
             height: 820.0,
         }
