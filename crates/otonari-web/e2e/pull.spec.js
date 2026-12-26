@@ -9,6 +9,10 @@ const menu = (page) => page.getByRole("dialog");
 const panel = (page) => page.locator(".sheet > div");
 const player = (page) => page.locator(".playing");
 const top = async (locator) => (await locator.boundingBox()).y;
+const behind = (page) => page.locator(".shell > main");
+const handle = (locator) => locator.evaluate((it) => getComputedStyle(it, "::before").content !== "none");
+// How much of the page is seen above the player.
+const GAP = 12;
 
 async function phone(browser, path, viewport = PHONE) {
   const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true, serviceWorkers: "block" });
@@ -97,14 +101,103 @@ test("a menu that is scrolled scrolls back first", async ({ browser }) => {
   await context.close();
 });
 
+test("panels for fingers have a handle", async ({ browser }) => {
+  const { context, page } = await withMenu(browser);
+  expect(await handle(panel(page))).toBe(true);
+  await page.keyboard.press("Escape");
+  await page.locator(".mini .now").tap();
+  await expect(player(page)).toBeVisible();
+  expect(await handle(player(page))).toBe(true);
+  await context.close();
+});
+
+test("a pointer sees no handle and no gap", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await household(page);
+  await page.goto("/library/liked");
+  await page.getByRole("button", { name: "More for Slow Tram Home" }).click();
+  await expect(menu(page)).toBeVisible();
+  expect(await handle(panel(page))).toBe(false);
+  await page.keyboard.press("Escape");
+  await page.locator(".bar .now").click();
+  await expect(player(page)).toBeVisible();
+  expect(await handle(player(page))).toBe(false);
+  expect(await top(player(page))).toBe(0);
+});
+
+test("the page stays as it was behind the player", async ({ browser }) => {
+  const { context, page, pull, letGo } = await phone(browser, "/library/liked", { width: 390, height: 360 });
+  const row = behind(page).getByText("Slow Tram Home").first();
+  await expect(row).toBeVisible();
+  await page.evaluate(() => scrollTo(0, 90));
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(90);
+  await row.evaluate((it) => (it.isTheSame = true));
+  await page.locator(".mini .now").tap();
+  await expect(player(page)).toBeVisible();
+  await expect(row).toBeVisible();
+  // Neither a key nor a screen reader gets there meanwhile.
+  await expect(page.locator(".shell")).toHaveAttribute("inert");
+  await pull(player(page).locator(".cover.big"), 200);
+  await letGo();
+  await expect(player(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/library\/liked$/);
+  expect(await row.evaluate((it) => it.isTheSame)).toBe(true);
+  expect(await page.evaluate(() => scrollY)).toBe(90);
+  await expect(page.locator(".shell")).not.toHaveAttribute("inert");
+  await context.close();
+});
+
+test("the way back from the queue leads through the player", async ({ browser }) => {
+  const { context, page } = await withPlayer(browser);
+  await player(page).getByRole("link", { name: "Queue" }).tap();
+  await expect(page).toHaveURL(/\/queue$/);
+  await expect(player(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(player(page)).toBeVisible();
+  await expect(behind(page).getByText("Slow Tram Home").first()).toBeVisible();
+  await page.goBack();
+  await expect(player(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/library\/liked$/);
+  await context.close();
+});
+
+test("the player leads to the queue also when it is behind", async ({ browser }) => {
+  const { context, page } = await phone(browser, "/queue");
+  await page.locator(".mini .now").tap();
+  await player(page).getByRole("link", { name: "Queue" }).tap();
+  await expect(player(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/\/queue$/);
+  await context.close();
+});
+
+test("the way back closes the player and its menu", async ({ browser }) => {
+  const { context, page } = await withPlayer(browser);
+  await player(page).getByRole("button", { name: "More for Paper Lanterns" }).tap();
+  await expect(menu(page)).toBeVisible();
+  await page.goBack();
+  await expect(menu(page)).toHaveCount(0);
+  await expect(player(page)).toHaveCount(0);
+  await context.close();
+});
+
+test("the old address of the player still works", async ({ browser }) => {
+  const { context, page } = await phone(browser, "/library/liked");
+  await page.goto("/playing");
+  await expect(player(page)).toBeVisible();
+  await expect(behind(page).getByRole("heading", { includeHidden: true, name: "Hello, Alex" })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/library\/liked$/);
+  await context.close();
+});
+
 test("the player is pulled down to the page before", async ({ browser }) => {
   const { context, page, pull, letGo, rest } = await withPlayer(browser);
   const cover = player(page).locator(".cover.big");
   await pull(cover, 60);
-  await expect.poll(() => top(player(page))).toBeCloseTo(60, 0);
+  await expect.poll(() => top(player(page))).toBeCloseTo(GAP + 60, 0);
   await rest();
   await letGo();
-  await expect.poll(() => top(player(page))).toBeCloseTo(0, 0);
+  await expect.poll(() => top(player(page))).toBeCloseTo(GAP, 0);
   await expect(page).toHaveURL(/playing$/);
   await pull(cover, 300);
   await letGo();
@@ -116,10 +209,10 @@ test("the player is pulled down to the page before", async ({ browser }) => {
 test("the player stays when a finger goes sideways or over a slider", async ({ browser }) => {
   const { context, page, pull, letGo } = await withPlayer(browser);
   await pull(player(page).locator(".cover.big"), 60, { dx: 150 });
-  expect(await top(player(page))).toBeCloseTo(0, 0);
+  expect(await top(player(page))).toBeCloseTo(GAP, 0);
   await letGo();
   await pull(player(page).getByRole("slider", { name: "Position" }), 200);
-  expect(await top(player(page))).toBeCloseTo(0, 0);
+  expect(await top(player(page))).toBeCloseTo(GAP, 0);
   await letGo();
   await expect(page).toHaveURL(/playing$/);
   await context.close();
@@ -138,7 +231,7 @@ test("a finger still moves the sliders of the player", async ({ browser }) => {
     await letGo();
     await expect.poll(() => last(type)?.[value]).toBeGreaterThan(before);
   }
-  expect(await top(player(page))).toBeCloseTo(0, 0);
+  expect(await top(player(page))).toBeCloseTo(GAP, 0);
   await context.close();
 });
 
@@ -150,7 +243,7 @@ test("another song does not take the player from the finger", async ({ browser }
   await expect(player(page).getByRole("heading", { name: songs[2].title, exact: true })).toBeVisible();
   await rest();
   await letGo();
-  await expect.poll(() => top(player(page))).toBeCloseTo(0, 0);
+  await expect.poll(() => top(player(page))).toBeCloseTo(GAP, 0);
   await context.close();
 });
 
@@ -160,7 +253,7 @@ test("the player comes back when the browser has no page before it", async ({ br
   await pull(player(page).locator(".cover.big"), 300);
   await letGo();
   await expect.poll(() => top(player(page))).toBeGreaterThan(500);
-  await expect.poll(() => top(player(page))).toBeCloseTo(0, 0);
+  await expect.poll(() => top(player(page))).toBeCloseTo(GAP, 0);
   await context.close();
 });
 

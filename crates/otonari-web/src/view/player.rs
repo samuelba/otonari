@@ -2,6 +2,7 @@
 
 use leptos::prelude::*;
 use leptos_router::components::A;
+use leptos_router::hooks::use_location;
 use otonari_core::client::silence;
 use otonari_core::{Action, Output, OutputId};
 
@@ -15,6 +16,9 @@ use crate::icon::{Glyph, Icon};
 use crate::widget::{
     Controls, Cover, HeartButton, IconButton, PlayButton, Progress, VolumeControl, share_in,
 };
+
+/// Opens the big view over any page. Only the query changes, so that the page stays behind it.
+pub const OPEN: &str = "?playing";
 
 fn art(app: App) -> Signal<Option<String>> {
     Memo::new(move |_| app.item.with(|item| item.as_ref()?.art_url.clone())).into()
@@ -43,13 +47,13 @@ pub fn PlayerBar() -> impl IntoView {
     view! {
         <footer class="bar" aria-label="Player">
             <div class="left">
-                <A href="/playing" attr:class="now">
+                <a href=OPEN data-noscroll class="now">
                     <Cover url=art(app)/>
                     <span class="names">
                         <span class="title">{title(app)}</span>
                         <span class="by">{artist(app)}</span>
                     </span>
-                </A>
+                </a>
                 <HeartButton/>
                 <PlayingMenu/>
             </div>
@@ -95,13 +99,13 @@ pub fn MiniPlayer() -> impl IntoView {
             return view! { <RoomLink/> }.into_any();
         }
         view! {
-            <A href="/playing" attr:class="now">
+            <a href=OPEN data-noscroll class="now">
                 <Cover url=art(app)/>
                 <span class="names">
                     <span class="title">{title(app)}</span>
                     <span class="by">{by}</span>
                 </span>
-            </A>
+            </a>
             <PlayButton
                 on
                 share=share_in(app, app.leader.into())
@@ -147,12 +151,13 @@ pub fn RoomLink() -> impl IntoView {
 pub fn Playing() -> impl IntoView {
     let app = use_app();
     let art = art(app);
+    let page = use_location().pathname;
     let close = move || match window().history() {
-        // A page that was opened here has nothing to go back to.
+        // A player that was opened here has nothing to go back to.
         Ok(history) if history.length().is_ok_and(|length| length > 1) => {
             let _ = history.back();
         }
-        _ => app.go("/"),
+        _ => app.go(&page.get_untracked()),
     };
     let pull = Pull::new(close);
     let backdrop = move || {
@@ -160,30 +165,32 @@ pub fn Playing() -> impl IntoView {
         Some(view! { <img class="backdrop" src=source alt=""/> })
     };
     view! {
-        <PullPanel pull class="playing">
-            {backdrop}
-            <header>
-                <IconButton icon=Icon::Down label="Close" press=close/>
-                <RoomLink/>
-                <A href="/queue" attr:class="icon" attr:aria-label="Queue" attr:title="Queue">
-                    <Glyph icon=Icon::Queue/>
-                </A>
-            </header>
-            <div class="stage">
-                <Cover url=art class="big"/>
-                <div class="what">
-                    <div class="names">
-                        <h1 class="title"><Banner text=Signal::derive(title(app))/></h1>
-                        <p class="by"><Banner text=Signal::derive(artist(app))/></p>
+        <main class="over" class:leaving=move || pull.is_leaving()>
+            <PullPanel pull class="playing">
+                {backdrop}
+                <header>
+                    <IconButton icon=Icon::Down label="Close" press=close/>
+                    <RoomLink/>
+                    <A href="/queue" attr:class="icon" attr:aria-label="Queue" attr:title="Queue">
+                        <Glyph icon=Icon::Queue/>
+                    </A>
+                </header>
+                <div class="stage">
+                    <Cover url=art class="big"/>
+                    <div class="what">
+                        <div class="names">
+                            <h1 class="title"><Banner text=Signal::derive(title(app))/></h1>
+                            <p class="by"><Banner text=Signal::derive(artist(app))/></p>
+                        </div>
+                        <HeartButton/>
+                        <PlayingMenu/>
                     </div>
-                    <HeartButton/>
-                    <PlayingMenu/>
+                    <Progress/>
+                    <Controls class="large"/>
+                    <Volume/>
                 </div>
-                <Progress/>
-                <Controls class="large"/>
-                <Volume/>
-            </div>
-            <section class="beside"><h2>"Queue"</h2><QueueRows/></section>
-        </PullPanel>
+                <section class="beside"><h2>"Queue"</h2><QueueRows/></section>
+            </PullPanel>
+        </main>
     }
 }

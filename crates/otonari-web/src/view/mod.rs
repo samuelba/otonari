@@ -22,7 +22,7 @@ mod spotify;
 use leptos::prelude::*;
 use leptos_router::components::{A, Redirect, Route, Router, Routes};
 use leptos_router::hooks::{use_location, use_navigate};
-use leptos_router::path;
+use leptos_router::{NavigateOptions, path};
 
 use crate::app::{App, Session, is_on, use_app};
 use crate::icon::{Glyph, Icon};
@@ -82,17 +82,22 @@ fn dress(app: App) {
 fn Shell() -> impl IntoView {
     let app = use_app();
     let navigate = use_navigate();
-    app.set_navigate(move |path| navigate(path, leptos_router::NavigateOptions::default()));
+    app.set_navigate(move |path| navigate(path, NavigateOptions::default()));
     let keys = window_event_listener(leptos::ev::keydown, move |event| app.key(&event));
     on_cleanup(move || keys.remove());
-    let location = use_location().pathname;
-    let is_playing = Memo::new(move |_| location.get() == "/playing");
+    let location = use_location();
+    let is_playing = Memo::new(move |_| {
+        location
+            .query
+            .with(|query| query.get_str("playing").is_some())
+    });
     Effect::new(move |_| {
-        location.track();
+        location.pathname.track();
+        is_playing.track();
         app.menu.set(None);
     });
     view! {
-        <div class="shell" class:covered=is_playing>
+        <div class="shell" class:covered=is_playing inert=is_playing>
             <Sidebar/>
             <main>
                 <Routes fallback=NotFound>
@@ -102,7 +107,7 @@ fn Shell() -> impl IntoView {
                     <Route path=path!("/library/:shelf") view=library::Library/>
                     <Route path=path!("/rooms") view=rooms::RoomsPage/>
                     <Route path=path!("/queue") view=queue::QueuePage/>
-                    <Route path=path!("/playing") view=player::Playing/>
+                    <Route path=path!("/playing") view=OldPlaying/>
                     <Route path=path!("/settings") view=settings::Settings/>
                     <Route path=path!("/mix/:name") view=|| view! { <made::MadePage kind="mix"/> }/>
                     <Route path=path!("/mood/:name") view=|| view! { <made::MadePage kind="mood"/> }/>
@@ -118,9 +123,20 @@ fn Shell() -> impl IntoView {
             <player::MiniPlayer/>
             <Tabs/>
         </div>
+        {move || is_playing.get().then(|| view! { <player::Playing/> })}
         <Offline/>
         <menu::MenuSheet/>
     }
+}
+
+/// Where the player was when it was a page of its own.
+#[component]
+fn OldPlaying() -> impl IntoView {
+    let options = NavigateOptions {
+        replace: true,
+        ..Default::default()
+    };
+    view! { <Redirect path=format!("/{}", player::OPEN) options/> }
 }
 
 #[component]

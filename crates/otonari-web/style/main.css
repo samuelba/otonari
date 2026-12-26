@@ -1349,12 +1349,24 @@ input[type="search"] {
   gap: var(--space-s);
 }
 
-/* What plays */
+/* What plays, over the page that it was opened from */
 
-.playing {
+.over {
   position: fixed;
   inset: 0;
   z-index: 3;
+  overflow: hidden;
+  background: rgb(0 0 0 / 50%);
+  transition: background 200ms ease-out;
+}
+
+.over.leaving {
+  background: none;
+}
+
+.playing {
+  position: absolute;
+  inset: 0;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
@@ -1365,6 +1377,28 @@ input[type="search"] {
   background: var(--background);
   isolation: isolate;
   transition: translate 200ms ease-out;
+}
+
+@media (pointer: coarse) {
+  .playing {
+    top: calc(var(--space-m) + env(safe-area-inset-top));
+    padding-top: var(--space-xl);
+    border-radius: var(--radius-floating) var(--radius-floating) 0 0;
+  }
+
+  /* Shows that a finger can pull the panel down. */
+  .playing::before,
+  .sheet > div::before {
+    position: absolute;
+    top: 6px;
+    left: calc(50% - 18px);
+    width: 36px;
+    height: 4px;
+    border-radius: var(--radius-pill);
+    background: var(--muted);
+    opacity: 0.6;
+    content: "";
+  }
 }
 
 .playing > .backdrop {
@@ -1769,6 +1803,7 @@ input[type="search"] {
 }
 
 .sheet > div {
+  position: relative;
   display: grid;
   width: min(100%, 480px);
   max-height: 85dvh;
@@ -1844,6 +1879,10 @@ input[type="search"] {
     translate: min(0px, 100vw - var(--x) - 100% - 8px) min(0px, 100vh - var(--y) - 100% - 8px);
     box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
     transition: none;
+  }
+
+  .sheet > div::before {
+    display: none;
   }
 
   .sheet .about {
