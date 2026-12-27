@@ -17,6 +17,14 @@ use super::lists::Track;
 use super::menu::{offer, with_menu};
 use super::{Layout, View};
 
+/// The parts of the library.
+pub(super) const SHELVES: [(&str, Shelf); 4] = [
+    ("Liked songs", Shelf::Liked),
+    ("Playlists", Shelf::Playlists),
+    ("Albums", Shelf::Albums),
+    ("Artists", Shelf::Artists),
+];
+
 /// How high an earlier search is.
 const EARLIER: f32 = 44.0;
 
@@ -302,13 +310,7 @@ impl App {
         if self.viewer().is_none() {
             return self.nobody();
         }
-        let tabs = [
-            ("Liked songs", Shelf::Liked),
-            ("Playlists", Shelf::Playlists),
-            ("Albums", Shelf::Albums),
-            ("Artists", Shelf::TopArtists),
-        ];
-        let tabs = tabs.into_iter().map(|(name, tab)| {
+        let tabs = SHELVES.into_iter().map(|(name, tab)| {
             let chosen = tab == *shelf;
             widget::pill(name, chosen, look, Message::Go(Page::Library(tab)))
         });

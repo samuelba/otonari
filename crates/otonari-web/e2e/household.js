@@ -109,6 +109,7 @@ const answers = {
     offset ? page("tracks", more(30, offset)) : page("tracks", [...songs, ...more(43, 7)], 50),
   playlists: () => page("entries", playlists),
   top_artists: () => page("entries", artists),
+  followed_artists: () => page("entries", artists),
   saved_albums: () => page("entries", albums),
   // Only `Sunday Slow` belongs to Alex. Its fifth song is one that nothing can play.
   tracks: ({ of }) => ({

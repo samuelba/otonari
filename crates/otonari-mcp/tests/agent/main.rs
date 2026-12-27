@@ -381,7 +381,7 @@ async fn a_queue_tells_what_is_still_missing() {
 #[tokio::test]
 async fn an_agent_asks_no_further_than_there_is_something() {
     let agent = Agent::new().await;
-    for what in ["top_songs", "top_artists", "recent"] {
+    for what in ["top_songs", "top_artists", "artists", "recent"] {
         let more = json!({"what": what, "person": "Sam", "offset": 50});
         let more = agent.call("get_library", more).await.unwrap();
         assert_eq!(more, json!({}), "{what}");

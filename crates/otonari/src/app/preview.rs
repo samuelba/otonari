@@ -242,7 +242,8 @@ pub fn demo(scheme: Scheme, size: Size) -> App {
         (Shelf::Mood(Mood::Chill), entries(playlists())),
         (Shelf::Liked, tracks(songs())),
         (Shelf::Playlists, entries(playlists())),
-        (Shelf::TopArtists, entries(artists)),
+        (Shelf::TopArtists, entries(artists.clone())),
+        (Shelf::Artists, entries(artists)),
         (Shelf::of(&uri("playlist", 1)), own(songs())),
     ];
     for (shelf, answer) in shelves {
@@ -606,6 +607,27 @@ fn the_first_page_says_once_what_went_wrong() {
     for shown in ["Jump back in", "Playlists", "Played the most"] {
         assert!(window.find(shown).is_ok(), "{shown} is kept");
     }
+}
+
+#[test]
+fn the_sidebar_leads_to_every_part_of_the_library() {
+    let short = Size::new(DESKTOP.width, 560.0);
+    for (label, shelf) in [
+        ("Liked songs", Shelf::Liked),
+        ("Playlists", Shelf::Playlists),
+        ("Albums", Shelf::Albums),
+        ("Artists", Shelf::Artists),
+    ] {
+        let mut app = on(Page::Queue, Scheme::Dark, DESKTOP);
+        let messages = draw(&mut app, "sidebar", Some(label));
+        let [Message::Go(page)] = messages.as_slice() else {
+            panic!("{label} asks for {messages:?}");
+        };
+        assert_eq!(*page, Page::Library(shelf));
+    }
+    let mut app = on(Page::Library(Shelf::Albums), Scheme::Dark, short);
+    let messages = draw(&mut app, "sidebar-short", Some("Settings"));
+    assert!(matches!(messages.as_slice(), [Message::Go(Page::Settings)]));
 }
 
 #[test]

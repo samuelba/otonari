@@ -19,12 +19,16 @@ use otonari_design::{breakpoint, radius, space as gap};
 use super::icon::Icon;
 use super::pointed::pointed;
 use super::{App, CONTENT, Message, Page, widget};
+use pages::SHELVES;
 
 type View<'a> = Element<'a, Message>;
 
 const SIDEBAR: f32 = 208.0;
 const RAIL: f32 = 68.0;
 const PANEL: f32 = 320.0;
+const GLYPH: f32 = 20.0;
+/// How high a part of the library is in the sidebar.
+const SHORTCUT: f32 = 36.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Layout {
@@ -153,11 +157,32 @@ impl App {
         places
     }
 
+    /// The parts of the library, below it in the sidebar.
+    fn shortcuts(&self) -> View<'_> {
+        let look = self.look;
+        let shortcuts = SHELVES.map(|(label, shelf)| {
+            let page = Page::Library(shelf);
+            let chosen = self.page == page;
+            let ink = if chosen { look.text } else { look.muted };
+            let line = widget::styled_line(label, 14.0, ink, widget::SEMIBOLD);
+            button(container(line).center_y(Length::Fill))
+                .width(Length::Fill)
+                .height(SHORTCUT)
+                .padding(Padding::from([0.0, gap::M]).left(gap::M + GLYPH + gap::M))
+                .on_press(Message::Go(page))
+                .style(move |_, status| look.ghost(status, chosen, radius::CONTROL))
+                .into()
+        });
+        Column::with_children(shortcuts).into()
+    }
+
     fn sidebar(&self, labels: bool) -> View<'_> {
         let look = self.look;
+        // The shortcut is marked instead.
+        let is_shelf = labels && matches!(self.page, Page::Library(_));
         let place = move |(icon, label, page, chosen): (Icon, &'static str, Page, bool)| {
             let ink = if chosen { look.text } else { look.muted };
-            let glyph = widget::glyph(icon, 20.0, ink);
+            let glyph = widget::glyph(icon, GLYPH, ink);
             let line = widget::styled_line(label, 15.0, ink, widget::SEMIBOLD);
             let content: View<'_> = if labels {
                 row![glyph, line]
@@ -172,7 +197,7 @@ impl App {
                 .height(44)
                 .padding([0.0, gap::M])
                 .on_press(Message::Go(page))
-                .style(move |_, status| look.ghost(status, chosen, radius::CONTROL));
+                .style(move |_, status| look.ghost(status, chosen && !is_shelf, radius::CONTROL));
             if labels {
                 control.into()
             } else {
@@ -181,7 +206,11 @@ impl App {
         };
         let mut places = Column::new().spacing(gap::XS);
         for entry in self.places() {
+            let is_library = matches!(entry.2, Page::Library(_));
             places = places.push(place(entry));
+            if labels && is_library {
+                places = places.push(self.shortcuts());
+            }
         }
         let settings = place((
             Icon::Settings,
@@ -196,8 +225,7 @@ impl App {
         let people = labels.then(|| container(self.people()).padding(gap::S));
         let content = column![
             container(brand).padding(Padding::new(gap::S).bottom(gap::L)),
-            places,
-            space().height(Length::Fill),
+            widget::scroll(places, look),
             people,
             settings
         ]

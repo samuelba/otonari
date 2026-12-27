@@ -300,13 +300,17 @@ impl Dj {
                 period: Period::default(),
             },
             Shelf::TopArtists => Query::TopArtists,
+            Shelf::Artists => Query::FollowedArtists,
             Shelf::Recent => Query::RecentTracks,
             Shelf::Playlists => Query::Playlists { offset },
             Shelf::Albums => Query::SavedAlbums { offset },
         };
         let is_whole = matches!(
             query,
-            Query::TopTracks { .. } | Query::TopArtists | Query::RecentTracks
+            Query::TopTracks { .. }
+                | Query::TopArtists
+                | Query::FollowedArtists
+                | Query::RecentTracks
         );
         if is_whole && offset > 0 {
             return Ok(Json(Found::default()));

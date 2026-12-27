@@ -33,6 +33,8 @@ pub enum Shelf {
     Liked,
     Albums,
     Playlists,
+    /// Whom somebody follows.
+    Artists,
     /// What is on an album or a playlist.
     Tracks(MediaUri),
     AlbumsOf(MediaUri),
@@ -57,6 +59,7 @@ impl Shelf {
             Self::Liked => Query::LikedTracks { offset },
             Self::Albums => Query::SavedAlbums { offset },
             Self::Playlists => Query::Playlists { offset },
+            Self::Artists => Query::FollowedArtists,
             Self::Tracks(of) => Query::Tracks { of, offset },
             Self::AlbumsOf(artist) => Query::ArtistAlbums { artist, offset },
         }
@@ -377,6 +380,7 @@ impl Shelves {
             MediaKind::Track => Shelf::Liked,
             MediaKind::Album => Shelf::Albums,
             MediaKind::Playlist => Shelf::Playlists,
+            MediaKind::Artist => Shelf::Artists,
             _ => return,
         };
         if saved {
@@ -720,6 +724,32 @@ mod tests {
         let list = shelves.get(Some(&sam), &Shelf::Liked).unwrap();
         assert_eq!((list.tracks.len(), list.next), (2, Some(49)));
         assert!(!shelves.open(&sam, &Shelf::Liked, 0), "still fresh");
+    }
+
+    #[test]
+    fn who_is_followed_is_loaded_again_and_who_is_not_leaves() {
+        let (sam, mut shelves) = ("sam".parse().unwrap(), Shelves::default());
+        let artist = |number| Entry {
+            uri: format!("spotify:artist:{number:022}").parse().unwrap(),
+            title: "Mira".into(),
+            subtitle: String::new(),
+            art_url: None,
+            can_change: false,
+            is_own: None,
+        };
+        let page = Page {
+            items: vec![artist(1), artist(2)],
+            next: None,
+            order: None,
+        };
+        assert!(shelves.open(&sam, &Shelf::Artists, 0));
+        shelves.loaded(&sam, &Shelf::Artists, 0, Ok(Answer::Entries(page)), 0);
+        shelves.saved(&sam, &artist(1).uri, false);
+        let list = shelves.get(Some(&sam), &Shelf::Artists).unwrap();
+        assert_eq!(list.entries, [artist(2)]);
+        assert!(!shelves.open(&sam, &Shelf::Artists, 1));
+        shelves.saved(&sam, &artist(3).uri, true);
+        assert!(shelves.open(&sam, &Shelf::Artists, 1));
     }
 
     #[test]
