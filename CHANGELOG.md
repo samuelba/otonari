@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/samuelba/otonari/compare/v0.4.0...v0.5.0) (2026-12-27)
+
+
+### Features
+
+* open the parts of the library from the sidebar (@samuelba) ([4567658](https://github.com/samuelba/otonari/commit/456765890673a1dccae0cc288d853afcdcaa4d61))
+* show and change who is followed (@samuelba) ([77f8387](https://github.com/samuelba/otonari/commit/77f838796d870348a34a7f43dd59bddebc52b96a))
+
+
+### Bug Fixes
+
+* keep listening when a D-Bus message has an unknown field (@samuelba) ([5e0238d](https://github.com/samuelba/otonari/commit/5e0238d907d68151d69fe8ca9351869e71560121))
+
 ## [0.4.0](https://github.com/samuelba/otonari/compare/v0.3.0...v0.4.0) (2026-12-26)
 
 
