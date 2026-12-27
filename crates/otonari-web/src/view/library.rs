@@ -10,11 +10,11 @@ use super::people::{ForViewer, Listeners};
 use crate::app::use_app;
 use crate::icon::{Glyph, Icon};
 
-const TABS: [(&str, &str, Shelf); 4] = [
+pub const TABS: [(&str, &str, Shelf); 4] = [
     ("Liked songs", "liked", Shelf::Liked),
     ("Playlists", "playlists", Shelf::Playlists),
     ("Albums", "albums", Shelf::Albums),
-    ("Artists", "artists", Shelf::TopArtists),
+    ("Favourite artists", "artists", Shelf::TopArtists),
 ];
 
 #[component]

@@ -609,6 +609,27 @@ fn the_first_page_says_once_what_went_wrong() {
 }
 
 #[test]
+fn the_sidebar_leads_to_every_part_of_the_library() {
+    let short = Size::new(DESKTOP.width, 560.0);
+    for (label, shelf) in [
+        ("Liked songs", Shelf::Liked),
+        ("Playlists", Shelf::Playlists),
+        ("Albums", Shelf::Albums),
+        ("Favourite artists", Shelf::TopArtists),
+    ] {
+        let mut app = on(Page::Queue, Scheme::Dark, DESKTOP);
+        let messages = draw(&mut app, "sidebar", Some(label));
+        let [Message::Go(page)] = messages.as_slice() else {
+            panic!("{label} asks for {messages:?}");
+        };
+        assert_eq!(*page, Page::Library(shelf));
+    }
+    let mut app = on(Page::Library(Shelf::Albums), Scheme::Dark, short);
+    let messages = draw(&mut app, "sidebar-short", Some("Settings"));
+    assert!(matches!(messages.as_slice(), [Message::Go(Page::Settings)]));
+}
+
+#[test]
 fn an_empty_household_explains_itself() {
     let mut app = demo(Scheme::Dark, DESKTOP);
     app.state = State::default();

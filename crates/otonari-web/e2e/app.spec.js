@@ -115,6 +115,27 @@ for (const [device, viewport] of Object.entries({ PHONE, DESKTOP })) {
   });
 }
 
+test("the sidebar leads to every part of the library", async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  await household(page);
+  await page.goto("/queue");
+  const sidebar = page.getByRole("navigation", { name: "Pages" });
+  for (const [name, path] of [
+    ["Liked songs", "liked"],
+    ["Playlists", "playlists"],
+    ["Albums", "albums"],
+    ["Favourite artists", "artists"],
+  ]) {
+    const shortcut = sidebar.getByRole("link", { name, exact: true });
+    await shortcut.click();
+    await expect(page).toHaveURL(new RegExp(`/library/${path}$`));
+    await expect(shortcut).toHaveAttribute("aria-current", "page");
+  }
+  await page.setViewportSize(TABLET);
+  await expect(sidebar.getByRole("link", { name: "Library" })).toBeVisible();
+  await expect(sidebar.getByRole("link", { name: "Albums" })).toBeHidden();
+});
+
 test("nothing plays until a room is chosen", async ({ page }) => {
   await page.setViewportSize(PHONE);
   const { sent } = await household(page);

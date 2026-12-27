@@ -158,6 +158,18 @@ fn Place(place: (Icon, &'static str, &'static str)) -> impl IntoView {
     }
 }
 
+/// The parts of the library, below it in the sidebar.
+#[component]
+fn Shortcuts() -> impl IntoView {
+    view! {
+        <div class="shortcuts" role="group" aria-label="Library">
+            {library::TABS.map(|(name, path, _)| view! {
+                <A href=format!("/library/{path}")>{name}</A>
+            })}
+        </div>
+    }
+}
+
 #[component]
 fn Sidebar() -> impl IntoView {
     view! {
@@ -166,7 +178,10 @@ fn Sidebar() -> impl IntoView {
                 <img src="/icon.svg" alt="" width="28" height="28"/>
                 <span class="label">"Otonari"</span>
             </div>
-            {PLACES.map(|place| view! { <Place place/> })}
+            {PLACES.map(|place| view! {
+                <Place place/>
+                {(place.0 == Icon::Library).then(|| view! { <Shortcuts/> })}
+            })}
             <Place place=QUEUE/>
             <span class="gap"></span>
             <Listeners/>

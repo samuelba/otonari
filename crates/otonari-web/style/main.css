@@ -638,7 +638,8 @@ main section > h2 {
   }
 
   .sidebar .label,
-  .sidebar .listeners {
+  .sidebar .listeners,
+  .shortcuts {
     display: none;
   }
 
@@ -715,8 +716,20 @@ main section > h2 {
 
 @media (width >= 1100px) {
   .sidebar .label,
-  .sidebar .listeners {
+  .sidebar .listeners,
+  .shortcuts {
     display: block;
+  }
+
+  .sidebar .shortcuts a {
+    min-height: 36px;
+    padding-left: calc(20px + 2 * var(--space-m));
+    font-size: 14px;
+  }
+
+  /* The shortcut is marked instead. */
+  .sidebar a[href="/library"][aria-current]:not(:hover) {
+    background: none;
   }
 
   .sidebar .listeners {
