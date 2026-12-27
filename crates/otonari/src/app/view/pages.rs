@@ -22,7 +22,7 @@ pub(super) const SHELVES: [(&str, Shelf); 4] = [
     ("Liked songs", Shelf::Liked),
     ("Playlists", Shelf::Playlists),
     ("Albums", Shelf::Albums),
-    ("Favourite artists", Shelf::TopArtists),
+    ("Artists", Shelf::Artists),
 ];
 
 /// How high an earlier search is.

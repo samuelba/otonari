@@ -59,6 +59,28 @@ test("an album is saved as an album or as a playlist", async ({ page }) => {
   expect(edits(sent)[0].edit).toEqual({ type: "create", name: "Thin Walls", media: [uri("album", 2)] });
 });
 
+test("an artist is unfollowed and leaves the library", async ({ page }) => {
+  const { sent } = await household(page);
+  await page.goto("/library/artists");
+  await open(page, "Harbour Choir");
+  await choose(page, "Unfollow");
+  await expect(page.getByText("You no longer follow this artist")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Harbour Choir/ })).toHaveCount(0);
+  expect(saves(sent)).toEqual([{ profile: "alex", media: [uri("artist", 2)], saved: false }]);
+});
+
+test("an artist is followed on their page", async ({ page }) => {
+  const { sent } = await household(page);
+  await page.route("**/api/ask", (route) =>
+    route.request().postDataJSON().query.ask === "are_saved" ? route.fulfill({ json: { saved: [false] } }) : route.fallback(),
+  );
+  await page.goto(`/artist/${uri("artist", 3).split(":")[2]}`);
+  await page.getByRole("button", { name: /^More for/ }).first().click();
+  await choose(page, "Follow");
+  await expect(page.getByText("You follow this artist now")).toBeVisible();
+  expect(saves(sent)).toEqual([{ profile: "alex", media: [uri("artist", 3)], saved: true }]);
+});
+
 test("a playlist gets another name, also on its page", async ({ page }) => {
   const { sent } = await household(page);
   await page.goto("/library/playlists");

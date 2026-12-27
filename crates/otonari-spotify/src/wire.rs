@@ -17,9 +17,27 @@ pub struct Paging {
     offset: u32,
     #[serde(default)]
     next: Option<String>,
+    #[serde(default)]
+    cursors: Option<Cursors>,
+}
+
+/// What some lists have instead of an offset.
+#[derive(Default, Deserialize)]
+struct Cursors {
+    after: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Followed {
+    pub artists: Paging,
 }
 
 impl Paging {
+    /// Where the next part starts, for lists without an offset.
+    pub fn after(&self) -> Option<String> {
+        self.cursors.as_ref()?.after.clone()
+    }
+
     pub fn page<W: DeserializeOwned, T>(self, convert: impl Fn(W) -> Option<T>) -> Page<T> {
         self.placed(convert).0
     }

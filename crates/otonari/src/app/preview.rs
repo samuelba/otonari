@@ -242,7 +242,8 @@ pub fn demo(scheme: Scheme, size: Size) -> App {
         (Shelf::Mood(Mood::Chill), entries(playlists())),
         (Shelf::Liked, tracks(songs())),
         (Shelf::Playlists, entries(playlists())),
-        (Shelf::TopArtists, entries(artists)),
+        (Shelf::TopArtists, entries(artists.clone())),
+        (Shelf::Artists, entries(artists)),
         (Shelf::of(&uri("playlist", 1)), own(songs())),
     ];
     for (shelf, answer) in shelves {
@@ -615,7 +616,7 @@ fn the_sidebar_leads_to_every_part_of_the_library() {
         ("Liked songs", Shelf::Liked),
         ("Playlists", Shelf::Playlists),
         ("Albums", Shelf::Albums),
-        ("Favourite artists", Shelf::TopArtists),
+        ("Artists", Shelf::Artists),
     ] {
         let mut app = on(Page::Queue, Scheme::Dark, DESKTOP);
         let messages = draw(&mut app, "sidebar", Some(label));

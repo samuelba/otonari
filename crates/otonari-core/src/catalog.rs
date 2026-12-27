@@ -271,6 +271,8 @@ pub enum Query {
         period: Period,
     },
     TopArtists,
+    /// All of them, by name.
+    FollowedArtists,
     /// Playlists for a mood.
     Mood {
         mood: Mood,

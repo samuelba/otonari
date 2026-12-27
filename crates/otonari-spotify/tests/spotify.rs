@@ -120,7 +120,8 @@ async fn api(State(fake): State<Shared>, request: Request) -> Response<Body> {
         );
     }
     let path = parts.uri.path().trim_start_matches("/v1");
-    match fake.answers.get(path) {
+    let whole = uri.trim_start_matches("/v1");
+    match fake.answers.get(whole).or_else(|| fake.answers.get(path)) {
         Some(answer) => json_answer(200, answer),
         None if parts.method == "GET" && path != "/me/player" => json_answer(
             404,
@@ -622,6 +623,35 @@ async fn the_library_is_read() {
         let asked = format!("time_range={period}");
         assert!(log.iter().any(|line| line.contains(&asked)));
     }
+}
+
+#[tokio::test]
+async fn everybody_who_is_followed_is_listed_by_name() {
+    let part = |letter: char, name: &str, after: Option<&str>| {
+        let artist = json!({"uri": uri("artist", letter), "name": name});
+        json!({"artists": {"items": [artist], "cursors": {"after": after}}})
+    };
+    let (spotify, fake) = start(&[
+        ("/me/following", part('a', "mira", Some("one"))),
+        (
+            "/me/following?type=artist&limit=50&after=one",
+            part('b', "Ada", None),
+        ),
+    ])
+    .await;
+    let artists = spotify.followed_artists().await.unwrap();
+    let names: Vec<_> = artists.iter().map(|artist| &*artist.title).collect();
+    assert_eq!(names, ["Ada", "mira"]);
+    assert_eq!(log(&fake).len(), 2);
+}
+
+#[tokio::test]
+async fn an_older_login_lacks_a_permission() {
+    let (spotify, fake) = start(&[]).await;
+    let refused = json!({"error": {"status": 403, "message": "Insufficient client scope"}});
+    fake.lock().unwrap().failures = vec![(403, 0, refused)];
+    let error = spotify.followed_artists().await.unwrap_err();
+    assert!(matches!(error, SpotifyError::MissingPermission));
 }
 
 #[tokio::test]

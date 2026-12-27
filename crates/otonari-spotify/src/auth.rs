@@ -20,8 +20,8 @@ const EARLY: u64 = 60;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 const SCOPES: &str = "playlist-modify-private playlist-modify-public playlist-read-collaborative \
-    playlist-read-private user-library-modify user-library-read user-modify-playback-state \
-    user-read-playback-state user-read-recently-played user-top-read";
+    playlist-read-private user-follow-modify user-follow-read user-library-modify \
+    user-library-read user-modify-playback-state user-read-playback-state user-read-recently-played user-top-read";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("a Spotify client ID has 32 digits and letters from a to f")]

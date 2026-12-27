@@ -27,6 +27,8 @@ pub enum Shelf {
     /// What they played the most in the last months
     TopSongs,
     TopArtists,
+    /// The artists they follow
+    Artists,
     /// What they played last
     Recent,
     Playlists,

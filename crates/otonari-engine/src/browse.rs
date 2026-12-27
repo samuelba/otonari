@@ -73,6 +73,7 @@ fn rarely_changes(query: &Query) -> bool {
         | Query::SavedAlbums { .. }
         | Query::Playlists { .. }
         | Query::RecentTracks
+        | Query::FollowedArtists
         | Query::AreSaved { .. } => false,
     }
 }
@@ -94,6 +95,11 @@ async fn answer(spotify: &Spotify, query: &Query) -> Result<(Answer, bool), Spot
         Query::TopTracks { period } => Answer::Tracks(whole(spotify.top_tracks(*period).await?)),
         Query::TopArtists => Answer::Entries(Page {
             items: spotify.top_artists(Period::default()).await?,
+            next: None,
+            order: None,
+        }),
+        Query::FollowedArtists => Answer::Entries(Page {
+            items: spotify.followed_artists().await?,
             next: None,
             order: None,
         }),

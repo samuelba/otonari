@@ -66,8 +66,10 @@ impl Choice {
             (Self::Play(PlayMode::Last), _) => "Add to the queue",
             (Self::Save, MediaKind::Track) => "Add to liked songs",
             (Self::Save, MediaKind::Album) => "Save as an album",
+            (Self::Save, MediaKind::Artist) => "Follow",
             (Self::Save, _) => "Save to your library",
             (Self::Unsave, MediaKind::Track) => "Remove from liked songs",
+            (Self::Unsave, MediaKind::Artist) => "Unfollow",
             (Self::Unsave, _) => "Remove from your library",
             (Self::Station, _) => "Show its station",
             (Self::AddTo, MediaKind::Track | MediaKind::Episode) => "Add to a playlist…",
@@ -115,7 +117,7 @@ impl Menu {
     /// Whether the library has to be asked for it.
     pub const fn can_be_saved(&self) -> bool {
         match self.subject.uri.kind() {
-            MediaKind::Track | MediaKind::Album => true,
+            MediaKind::Track | MediaKind::Album | MediaKind::Artist => true,
             // Own ones are always in it, and taking them out deletes them.
             MediaKind::Playlist => matches!(self.subject.is_own, Some(false)),
             _ => false,
@@ -231,6 +233,8 @@ pub const fn save_done(media: &MediaUri, saved: bool) -> &'static str {
     match (media.kind(), saved) {
         (MediaKind::Track, true) => "Added to liked songs",
         (MediaKind::Track, false) => "Removed from liked songs",
+        (MediaKind::Artist, true) => "You follow this artist now",
+        (MediaKind::Artist, false) => "You no longer follow this artist",
         (_, true) => "Saved to your library",
         (_, false) => "Removed from your library",
     }
@@ -297,9 +301,20 @@ mod tests {
     }
 
     #[test]
-    fn an_artist_has_a_station_and_a_link() {
-        let expected = [(Choice::Station, true), (Choice::Share, true)];
-        assert_eq!(menu("artist", false).choices(), expected);
+    fn an_artist_can_be_followed_and_has_a_station_and_a_link() {
+        let mut menu = menu("artist", false);
+        let uri = menu.subject.uri.clone();
+        let rest = [(Choice::Station, true), (Choice::Share, true)];
+        for (saved, choice, label) in [
+            (false, Choice::Save, "Follow"),
+            (true, Choice::Unsave, "Unfollow"),
+        ] {
+            menu.know(&uri, &Ok(Answer::Saved(vec![saved])));
+            let choices = menu.choices();
+            assert_eq!(choices[0], (choice, true));
+            assert_eq!(choice.label(MediaKind::Artist), label);
+            assert_eq!(choices[1..], rest);
+        }
     }
 
     #[test]

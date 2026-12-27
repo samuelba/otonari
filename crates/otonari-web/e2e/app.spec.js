@@ -124,7 +124,7 @@ test("the sidebar leads to every part of the library", async ({ page }) => {
     ["Liked songs", "liked"],
     ["Playlists", "playlists"],
     ["Albums", "albums"],
-    ["Favourite artists", "artists"],
+    ["Artists", "artists"],
   ]) {
     const shortcut = sidebar.getByRole("link", { name, exact: true });
     await shortcut.click();

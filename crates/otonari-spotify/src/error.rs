@@ -14,6 +14,9 @@ pub enum SpotifyError {
     Unexpected(String),
     #[error("the Spotify login has expired or was revoked, log in again")]
     LoginExpired,
+    /// The login is older than something Otonari can do.
+    #[error("this needs a new permission: log out of Spotify in the settings, and log in again")]
+    MissingPermission,
     #[error("the Spotify login was not finished: {0}")]
     LoginRefused(String),
     #[error("this answer does not belong to the login that was started")]
@@ -78,6 +81,8 @@ fn span(wait: Duration) -> String {
 }
 
 const DEFAULT_WAIT: Duration = Duration::from_secs(5);
+/// What Spotify says when a login does not include a permission.
+const NO_PERMISSION: &str = "Insufficient client scope";
 
 /// Passes a success on and explains anything else.
 pub(crate) async fn check(response: Response) -> Result<Response, SpotifyError> {
@@ -97,6 +102,7 @@ pub(crate) async fn check(response: Response) -> Result<Response, SpotifyError> 
             SpotifyError::QuotaExceeded(wait)
         }
         StatusCode::TOO_MANY_REQUESTS => SpotifyError::RateLimited(wait),
+        StatusCode::FORBIDDEN if message == NO_PERMISSION => SpotifyError::MissingPermission,
         StatusCode::INTERNAL_SERVER_ERROR
         | StatusCode::BAD_GATEWAY
         | StatusCode::SERVICE_UNAVAILABLE

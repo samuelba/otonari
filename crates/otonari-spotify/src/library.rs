@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::client::Call;
-use crate::wire::{Collection, Paging, Rights, Row, Saved, Track, Versioned};
+use crate::wire::{Collection, Followed, Paging, Rights, Row, Saved, Track, Versioned};
 use crate::{Spotify, SpotifyError};
 
 /// The most Spotify returns per request.
@@ -21,6 +21,7 @@ const LIBRARY_BATCH: usize = 40;
 const PLAYLIST_BATCH: usize = 100;
 /// More would take too much of the allowance.
 const MOST_ADDED: usize = 2000;
+const MOST_FOLLOWED_PAGES: u32 = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Account {
@@ -159,6 +160,28 @@ impl Spotify {
 
     pub async fn top_artists(&self, period: Period) -> Result<Vec<Entry>, SpotifyError> {
         Ok(self.top("artists", period).await?.page(entry).items)
+    }
+
+    /// The first thousand, by name. Spotify has them in no useful order.
+    pub async fn followed_artists(&self) -> Result<Vec<Entry>, SpotifyError> {
+        let mut artists = Vec::new();
+        let mut after = None;
+        for _ in 0..MOST_FOLLOWED_PAGES {
+            let mut call = Call::get("/me/following")
+                .query("type", "artist")
+                .query("limit", LIMIT);
+            if let Some(after) = after {
+                call = call.query("after", after);
+            }
+            let page = self.fetch::<Followed>(call).await?.artists;
+            after = page.after();
+            artists.extend(page.page(entry).items);
+            if after.is_none() {
+                break;
+            }
+        }
+        artists.sort_by_cached_key(|artist| artist.title.to_lowercase());
+        Ok(artists)
     }
 
     /// What is inside an album or playlist. Spotify's own playlists are [`SpotifyError::Hidden`].

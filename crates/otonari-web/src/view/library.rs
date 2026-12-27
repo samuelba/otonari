@@ -14,7 +14,7 @@ pub const TABS: [(&str, &str, Shelf); 4] = [
     ("Liked songs", "liked", Shelf::Liked),
     ("Playlists", "playlists", Shelf::Playlists),
     ("Albums", "albums", Shelf::Albums),
-    ("Favourite artists", "artists", Shelf::TopArtists),
+    ("Artists", "artists", Shelf::Artists),
 ];
 
 #[component]
